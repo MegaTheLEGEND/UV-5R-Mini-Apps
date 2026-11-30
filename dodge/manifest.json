@@ -1,0 +1,11 @@
+{
+  "name": "DODGE",
+  "title": "Dodge",
+  "version": "1.1",
+  "category": "Games",
+  "description": "Things fall, stay out of their way. Green ones are worth five points.",
+  "source": "dodge.c",
+  "picture": "dodge.png",
+  "id": 25,
+  "quiet": true
+}

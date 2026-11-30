@@ -8,11 +8,6 @@
  * Keys: digits a frequency (MHz, then kHz; MENU takes fewer), * the factor, EXIT back. */
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.1"
-#define APP_TITLE    "Antenna"
-#define APP_CATEGORY "Tools"
-#define APP_ID       22            // what it had as a part of the firmware
-
 static uint32_t s_khz, s_typed;
 static uint8_t  s_n, s_vf;
 

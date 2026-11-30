@@ -1,0 +1,11 @@
+{
+  "name": "BREAKOUT",
+  "title": "Breakout",
+  "version": "1.1",
+  "category": "Games",
+  "description": "Break the bricks with a ball and a paddle. Calls keep coming through underneath.",
+  "source": "breakout.c",
+  "picture": "breakout.png",
+  "id": 9,
+  "quiet": true
+}

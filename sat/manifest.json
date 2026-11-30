@@ -1,0 +1,9 @@
+{
+  "name": "SAT",
+  "title": "Sat",
+  "version": "1.0",
+  "category": "Listen",
+  "description": "Hear FM satellites with the Doppler shift followed through the pass. After the Doppler firmware for the UV-K5. Receive only.",
+  "source": "sat.c",
+  "picture": "sat.png"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "ANTENNA",
+  "title": "Antenna",
+  "version": "1.1",
+  "category": "Tools",
+  "description": "How long an antenna for a frequency is, in wire, coax or free space.",
+  "source": "antenna.c",
+  "picture": "antenna.png",
+  "id": 22
+}

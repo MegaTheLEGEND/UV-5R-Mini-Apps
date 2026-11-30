@@ -1,0 +1,10 @@
+{
+  "name": "BITCHAT",
+  "title": "Bitchat",
+  "version": "3.0",
+  "category": "Bluetooth",
+  "description": "The chat of the Bitchat mesh over Bluetooth LE, by itself: radios with this app and phones with Bitchat find each other,",
+  "source": "bitchat.c",
+  "picture": "bitchat.png",
+  "needs": "CRYPT_Open"
+}

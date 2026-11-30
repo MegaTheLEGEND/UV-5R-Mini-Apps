@@ -8,12 +8,6 @@
  * wall brings a new one, faster. MENU starts again, EXIT goes back. Receive keeps working underneath. */
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.1"
-#define APP_TITLE    "Breakout"
-#define APP_CATEGORY "Games"
-#define APP_ID       9            // what it had as a part of the firmware
-#define APP_QUIET    1            // its keys leave dual watch alone
-
 #define ROWS    5
 #define TOP     2                        /* the first brick row */
 #define PAD_W   4

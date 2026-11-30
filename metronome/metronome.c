@@ -1,10 +1,6 @@
 // METRONOME: 30 to 240 beats a minute, with a stress on the first of each bar. As on the PortaPack and the Flipper.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Metronome"
-#define APP_CATEGORY "Tools"
-
 static uint16_t s_bpm;
 static uint8_t  s_bar, s_beat;
 static bool     s_run, s_redraw;

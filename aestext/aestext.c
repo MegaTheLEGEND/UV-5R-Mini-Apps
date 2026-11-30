@@ -20,12 +20,6 @@
 #include "radio/txtaes.c"
 #include "driver/aes.c"
 
-#define APP_VERSION  "2.1"
-#define APP_NEEDS    "APP_Background"       // the system function that tells whether the system is new enough
-#define APP_WARN     "Research mode only. Do not use it without a dummy load."
-#define APP_TITLE    "AES text"
-#define APP_CATEGORY "Digital"
-
 #define SERVERS  6
 #define CHANS    ((int)TXA_ROOMS)
 #define SNAME    10                   // characters in a server's name

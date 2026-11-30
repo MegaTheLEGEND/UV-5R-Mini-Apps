@@ -1,10 +1,6 @@
 // CALC: a calculator with eight digits. As on the PortaPack and the Flipper.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Calc"
-#define APP_CATEGORY "Tools"
-
 static double  s_acc;
 static char    s_in[12];         // what is being typed
 static uint8_t s_n;

@@ -1,10 +1,6 @@
 // LEVEL: the signal's lowest, average and highest, and four readings kept to compare antennas or places. After Level on the PortaPack.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Level"
-#define APP_CATEGORY "Tools"
-
 static int32_t  s_sum;           // of raw levels, half a dB each
 static uint32_t s_n;
 static int      s_lo, s_hi, s_now;

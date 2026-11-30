@@ -6,12 +6,6 @@
  * Keys: MENU or a digit starts and stops, * clears, EXIT back. */
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.1"
-#define APP_TITLE    "Reflex"
-#define APP_CATEGORY "Games"
-#define APP_ID       26            // what it had as a part of the firmware
-#define APP_QUIET    1            // its keys leave dual watch alone
-
 enum { READY, WAIT, NOW, SHOW, EARLY };
 
 static uint8_t  s_state;

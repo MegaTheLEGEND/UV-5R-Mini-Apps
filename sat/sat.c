@@ -1,10 +1,6 @@
 // SAT: hear FM satellites with the Doppler shift followed through the pass. After the Doppler firmware for the UV-K5. Receive only.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Sat"
-#define APP_CATEGORY "Listen"
-
 // Press MENU as the satellite rises: the rest of the pass is worked out from its height and how high it will get. Pass
 // times and that elevation come from a phone or a web page: the radio has no clock and no orbits.
 static const struct { char name[10]; uint32_t down, up; uint16_t tone, km; } SAT[] = {   // 10 Hz; tone 0.1 Hz

@@ -2,10 +2,6 @@
 #include "app/userapp.h"
 #include "radio/fskrx.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "MDC ID"
-#define APP_CATEGORY "Digital"
-
 // MDC1200 is 1200 bit/s, each bit sent as the change from the one before. The end of its sync word 07 09 2A 44 6F as it is
 // sent is 8DBF 6658; the BK4819's modem looks for its first half or all of it. 14 bytes follow: 16 x 7 interleaved, 7 of data and 7 of checks.
 #define KEEP 5

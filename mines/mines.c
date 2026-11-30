@@ -1,10 +1,6 @@
 // MINES: find the ten mines in a field of 81 squares. A game, as many other firmwares have one.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Mines"
-#define APP_CATEGORY "Games"
-
 #define W 9
 #define N (W * W)
 #define MINES 10

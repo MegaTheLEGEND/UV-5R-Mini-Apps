@@ -1,10 +1,6 @@
 // TONECALL: opens repeaters with a tone burst, 1000, 1450, 1750 or 2100 Hz. After the tone keys of RT-890 and UV-K5 firmwares.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Tonecall"
-#define APP_CATEGORY "Tools"
-
 static const uint16_t HZ[4] = { 1000, 1450, 1750, 2100 };   // RADIO_TxTone codes 17 to 20
 #define BURST 1000                                          // ms on the air
 #define LEAD 200                                            // ms of carrier first

@@ -7,12 +7,6 @@
  * Receive keeps working underneath. */
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.1"
-#define APP_TITLE    "Dodge"
-#define APP_CATEGORY "Games"
-#define APP_ID       25            // what it had as a part of the firmware
-#define APP_QUIET    1            // its keys leave dual watch alone
-
 static uint32_t s_rock[UI_GAME_H], s_gem[UI_GAME_H];   /* bit x: something in that cell */
 static uint32_t s_rand;
 static uint16_t s_ms, s_every, s_score;

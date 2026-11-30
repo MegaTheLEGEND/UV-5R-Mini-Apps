@@ -13,11 +13,6 @@
 #include "app/userapp.h"
 #include "radio/morse.h"
 
-#define APP_VERSION  "1.2"
-#define APP_TITLE    "CW beacon"
-#define APP_CATEGORY "Digital"
-#define APP_ID       10            // what it had as a part of the firmware
-
 #define TEXT_MAX 20
 
 static struct {

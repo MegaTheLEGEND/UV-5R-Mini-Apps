@@ -15,11 +15,6 @@
 #include "platform/jl_sdk/bt_le.h"
 #include "store/name.h"
 
-#define APP_VERSION  "3.0"
-#define APP_NEEDS    "CRYPT_Open"            // the system function that tells whether the system is new enough
-#define APP_TITLE    "Bitchat"
-#define APP_CATEGORY "Bluetooth"
-
 typedef uint32_t u32;
 typedef uint64_t u64;
 

@@ -1,10 +1,6 @@
 // GLASS: hundreds of MHz on one screen, with the strongest signal of each part kept. After Looking Glass on the PortaPack. Receive only.
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.0"
-#define APP_TITLE    "Glass"
-#define APP_CATEGORY "Listen"
-
 #define COLS 124
 #define STEP 2500u               // 25 kHz, in 10 Hz
 static const struct { uint32_t lo, hi; char name[9]; } BAND[] = {
