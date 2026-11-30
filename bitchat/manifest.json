@@ -3,7 +3,7 @@
   "title": "Bitchat",
   "version": "3.0",
   "category": "Bluetooth",
-  "description": "The chat of the Bitchat mesh over Bluetooth LE, by itself: radios with this app and phones with Bitchat find each other,",
+  "description": "The Bitchat mesh over Bluetooth. Radios with this app and phones with Bitchat find each other, share a public chat and can have private ones, and the radio passes messages on.",
   "source": "bitchat.c",
   "picture": "bitchat.png",
   "needs": "CRYPT_Open"
