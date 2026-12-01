@@ -21,6 +21,7 @@ the radio's external flash and leave the main flash alone.
 | [REFLEX](reflex) | how fast are you | Games |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
+| [TRUNK](trunk) | an experiment: the calls of a P25 trunked system, read from its control channel; no voice, receive only | Listen |
 
 Most of these have only been tried on a PC and in an emulator. What was tried on a radio is in the firmware's
 [testing.md](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/testing.md).

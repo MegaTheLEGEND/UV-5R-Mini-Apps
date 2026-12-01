@@ -1,0 +1,14 @@
+{
+  "name": "TRUNK",
+  "title": "Trunk",
+  "version": "1.0",
+  "category": "Listen",
+  "description": "An experiment: reads a P25 trunked control channel and lists the calls and their frequencies. P25 voice is only noise here. Receive only. Not tried on a radio.",
+  "sources": [
+    "trunk.c",
+    "p25.c",
+    "p25.h",
+    "systems.h"
+  ],
+  "picture": "trunk.png"
+}
