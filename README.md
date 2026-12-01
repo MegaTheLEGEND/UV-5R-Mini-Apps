@@ -1,7 +1,7 @@
 # Apps for the UV-5R Mini
 
 The apps of [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini) that are not part of the firmware. Each one is a
-single C file. Install them from the [Apps page](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#apps): they go into
+single C file or, for the bigger ones, a few C or C++ files. Install them from the [Apps page](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#apps): they go into
 the radio's external flash and leave the main flash alone.
 
 | App | What | Category |
@@ -30,7 +30,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | File | What |
 | --- | --- |
 | `manifest.json` | what the page needs to know about it |
-| `NAME.c` | the app: one C file with a `USER_APP` line |
+| `NAME.c` | the app: one C file with a `USER_APP` line. Or several files, `.c`, `.cpp`, `.h` and `.hpp`, listed in the manifest |
 | `NAME.png` | the picture on its card, square |
 
 ```json
@@ -53,6 +53,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `category` | Tools, Listen, Digital, Games, Bluetooth or Other |
 | `description` | the text on the card |
 | `source`, `picture` | the files. The folder, the source and the picture have the same name |
+| `sources` | instead of `source` for several files: a list, the one with `USER_APP` first (`"sources": ["big.cpp", "part.cpp", "part.hpp"]`) |
 | `news` | what this version brought, in a few words (optional) |
 | `needs` | a system function that an older system may not have (optional) |
 | `warning` | a warning on the card (optional) |
