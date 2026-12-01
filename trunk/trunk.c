@@ -22,7 +22,7 @@ static const uint16_t R58[] = { 0x0307, 0x0309, 0x0305, 0x0301 };
 
 static uint32_t s_cc, s_try_at, s_word_at, s_next, s_weak_at;
 static uint8_t  s_site, s_ch, s_try, s_row, s_digits, s_sel;
-static uint16_t s_rssi, s_top, s_good, s_r73, s_rounds, s_hits;
+static uint16_t s_rssi, s_top, s_good, s_r73, s_hits;
 static bool     s_open, s_voice, s_follow, s_locked;
 static char     s_typed[8];
 static uint32_t s_vfreq, s_want;               // s_want: the talkgroup followed, 0: all
@@ -86,7 +86,6 @@ static void control(uint32_t f)                // another control channel
 	s_try = 0;
 	s_locked = s_voice = false;
 	s_hits = 0;
-	s_rounds = 0;
 	P25_Reset();
 	RADIO_ProbeListen(f ? f : 85100000u);      // the wide filter, no tone decoding
 	RADIO_ProbeListen(0);
@@ -197,7 +196,7 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_VM && SITES > 1 && !s_voice) {
 		s_site = (uint8_t)((s_site + 1u) % SITES);
 		control(strongest());
-	} else if (k == KEY_HASH && SITE[0].cc[0] && !s_voice) {
+	} else if (k == KEY_HASH && SITE[0].cc[0] != 0 && !s_voice) {
 		do
 			s_ch = (uint8_t)((s_ch + 1u) % 4u);
 		while (!SITE[s_site].cc[s_ch]);
@@ -239,7 +238,6 @@ static void search(void)
 		s_locked = false;
 	else if (++s_try >= TRIES) {
 		s_try = 0;
-		s_rounds++;
 		if (SITE[0].cc[0]) {
 			(void)key(KEY_HASH);
 			return;
