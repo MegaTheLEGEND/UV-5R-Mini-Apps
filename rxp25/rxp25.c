@@ -10,12 +10,15 @@
 //   n         probe the list once, a line each          w LO HI   sweep LO..HI (12.5 kHz steps, at most 2 MHz; decodes what stands 8 dB over the floor)
 //   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
 //   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
+//   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "driver/bk4819.h"
 #include "driver/system.h"
 #include "c4fm.h"
 #include "tsbk.h"
+#include "voice.h"
+#include "platform/jl_sdk/fmrx.h"
 #include "systems.h"
 
 void *malloc(size_t n);
@@ -35,9 +38,19 @@ static Hit_t    s_hit[NHIT];
 static Call_t   s_log[NLOG];
 static uint8_t  s_nh, s_nlog, s_mode, s_row;           // mode: 0 still, 1 list, 2 sweep, 3 follow, 4 listen
 static uint32_t s_freq, s_now, s_at, s_cc, s_miss, s_next, s_lo;
-static uint16_t s_keep2b, s_keep43;
+static uint16_t s_keep2b, s_keep43, s_keep48;
 static int16_t  s_dbm, s_floor = -100;                  // s_floor: the quietest channel the sweep has met
 static bool     s_on, s_stream, s_inv, s_enc;
+
+// voice: frames queued as they come, made into sound one at a time between the decoder's turns, the sound kept here and handed to the
+// system's DAC queue (64 ms) as it empties
+#define VQ      24u                                      // voice frames waiting (a P25 voice unit brings nine at once)
+#define PCMN    2048u                                    // samples kept, 256 ms
+static uint8_t  (*s_vq)[18];
+static int16_t  *s_pcm;
+static void     *s_vroom;
+static uint32_t s_vin, s_vout, s_pin, s_pout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
+static bool     s_play = true, s_sound;
 static uint32_t s_src;
 static uint16_t s_tg;
 
@@ -61,6 +74,14 @@ void C4FM_Voice(const uint8_t bits[18])
 	static const char H[] = "0123456789ABCDEF";
 	char b[44], *o = b;
 
+	if (s_play && !s_enc && s_vq) {
+		if (s_vin - s_vout < VQ) {
+			for (unsigned i = 0; i < 18u; i++)
+				s_vq[s_vin % VQ][i] = bits[i];
+			s_vin++;
+		} else
+			s_vlost++;
+	}
 	if (!s_stream)
 		return;
 	*o++ = '@';
@@ -110,13 +131,15 @@ static void listen(uint32_t f)                           // squelch open, the re
 		RADIO_ProbeBegin();
 		s_keep2b = BK4819_ReadRegister(0x2B);
 		s_keep43 = BK4819_ReadRegister(0x43);
+		s_keep48 = BK4819_ReadRegister(0x48);
 	}
 	s_on = true;
 	s_freq = s_now = f;
 	RADIO_ProbeListen(f);
 	BK4819_WriteRegister(0x2B, (uint16_t)(s_keep2b | 0x0700u));
 	BK4819_WriteRegister(0x43, 0x4048);
-}
+	BK4819_WriteRegister(0x48, 0xB3B0);                  // the chip's own sound down (its DAC gain 0): the raw signal hardly heard,
+}                                                        // the decoded voice (the processor's DAC) over it; the wire still decodes
 
 static void quiet(void)
 {
@@ -124,6 +147,7 @@ static void quiet(void)
 		return;
 	BK4819_WriteRegister(0x2B, s_keep2b);
 	BK4819_WriteRegister(0x43, s_keep43);
+	BK4819_WriteRegister(0x48, s_keep48);
 	RADIO_ProbeEnd();
 	s_on = false;
 }
@@ -141,6 +165,42 @@ static void tap(const int16_t *x, uint32_t n)            // in the wire's interr
 	C4FM_Feed24(b, n);
 }
 
+static void sound(void)                                  // one voice frame into sound if there is room; the sound on to the DAC
+{
+	if (s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u) {
+		int16_t out[160];
+		uint32_t t = SYSTEM_Raw(), us;
+
+		VOICE_Frame(s_vq[s_vout++ % VQ], out);
+		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
+		s_vus_sum += us;
+		if (us > s_vus_max)
+			s_vus_max = us;
+		s_nvoice++;
+		if (!s_sound)
+			s_sound = FMRX_PcmStart();
+		for (unsigned i = 0; i < 160u; i++)
+			s_pcm[s_pin++ % PCMN] = out[i];
+	}
+	while (s_sound && s_pout != s_pin) {
+		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
+		if (k > PCMN - at)
+			k = PCMN - at;
+		n = FMRX_PcmPut(s_pcm + at, k);
+		s_pout += n;
+		if (n < k)
+			break;
+	}
+}
+
+static void sound_end(void)                              // no voice came: the amplifier off once what was made has played
+{
+	if (s_sound && s_vout == s_vin && s_pout == s_pin && !gC4fm.ldus && FMRX_PcmQueued() == 0u) {
+		FMRX_PcmStop();
+		s_sound = false;
+	}
+}
+
 static void decode_ms(uint32_t len)                      // the wire's samples through the decoder for ms; the radio waits meanwhile
 {
 	uint32_t t0 = ms();
@@ -152,11 +212,13 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 	}
 	while (ms() - t0 < len) {
 		C4FM_Poll();
+		sound();
 		SYSTEM_WatchdogClear();
 	}
 	WIRE_Stop();
 	C4FM_Poll();
 	s_miss = WIRE_Filled() + gC4fm.lost;
+	sound_end();
 }
 
 // ---- finding P25 ----
@@ -341,7 +403,11 @@ static void totals(void)
 	o = PutInt(Put(o, " grants "), (int)gP25.grants);
 	o = PutInt(Put(o, " tg "), s_tg);
 	o = PutInt(Put(o, " src "), (int)s_src);
-	PutInt(Put(o, " inv "), s_inv);
+	o = PutInt(Put(o, " inv "), s_inv);
+	o = PutInt(Put(o, " voice "), (int)s_nvoice);
+	o = PutInt(Put(o, " us "), s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0);
+	o = PutInt(Put(o, " max "), (int)s_vus_max);
+	PutInt(Put(o, " vlost "), (int)s_vlost);
 	MON_Line(b);
 }
 
@@ -415,6 +481,10 @@ static bool command(const char *s0)
 		MON_Line("@t done");
 		return true;
 	}
+	case 'v':
+		s_play = !s_play;
+		MON_Line(s_play ? "@v voice on" : "@v voice off");
+		return true;
 	case 'p':
 		s_stream = !s_stream;
 		MON_Line(s_stream ? "@p on" : "@p off");
@@ -443,6 +513,13 @@ static void enter(void)
 	APP_OwnSide();
 	s_rx = malloc(C4FM_ROOM);
 	C4FM_Reset(s_rx);
+	s_vroom = malloc(VOICE_ROOM);
+	s_vq = malloc(VQ * 18u);
+	s_pcm = malloc(PCMN * 2u);
+	VOICE_Reset(s_vroom);
+	s_vin = s_vout = s_pin = s_pout = 0;
+	s_nvoice = s_vus_max = s_vus_sum = s_vlost = 0;
+	s_sound = false;
 	P25_Reset();
 	s_on = false;
 	s_mode = 0;
@@ -454,6 +531,16 @@ static void leave(void)
 	gMonApp = 0;
 	quiet();
 	C4FM_Reset(0);
+	if (s_sound)
+		FMRX_PcmStop();
+	s_sound = false;
+	VOICE_Reset(0);
+	free(s_pcm);
+	free(s_vq);
+	free(s_vroom);
+	s_pcm = 0;
+	s_vq = 0;
+	s_vroom = 0;
 	free(s_rx);
 	s_rx = 0;
 	APP_HoldSaves(false);
