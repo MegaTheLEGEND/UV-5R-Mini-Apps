@@ -16,9 +16,9 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
-#define APP_NEEDS "gAppMode"
+#define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "bsp/ac695n.h"
@@ -651,7 +651,24 @@ static bool command(const char *s0)
 // here in the background: the wire's samples through the decoder, the voice on the speaker. Ended (tick(false)) when another app
 // opens or the side, its mode or frequency changes; the radio's own settings back with RADIO_Apply.
 static bool     s_vmode;
-static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs;
+static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs, s_vm_calls, s_vm_said;
+
+static void vm_who(void)                                 // who talks, on the main screen once a call (as other radios show it)
+{
+	uint32_t now = (uint32_t)gNxdn.dst << 16 ^ gNxdn.src ^ (gNxdn.cipher ? 0x80000000u : 0u);
+	char b[24], *o;
+
+	if (gNxdn.calls == s_vm_calls || now == s_vm_said)
+		return;
+	s_vm_calls = gNxdn.calls;
+	s_vm_said = now;
+	o = PutInt(Put(b, "GRP "), gNxdn.dst);
+	if (gNxdn.cipher)
+		Put(o, " ENCRYPTED");
+	else
+		PutInt(Put(o, " FROM "), gNxdn.src);
+	APP_ModeSay(b, gNxdn.cipher ? COLOR_WARN : COLOR_INFO);
+}
 
 static void vm_regs(void)                                // the receive filters off, 12.5 kHz, the chip's own sound down; again after the radio
 {
@@ -703,6 +720,7 @@ static void vm_tick(bool run)
 	}
 	NXDN_Poll();
 	sound();
+	vm_who();
 	now = ms();
 	if (now - s_vm_ms >= 250u) {
 		s_vm_ms = now;
@@ -712,8 +730,10 @@ static void vm_tick(bool run)
 	}
 	if (now - s_vm_flip >= 2000u) {                      // no frame sync in 2 s: the levels the other way up
 		s_vm_flip = now;
-		if (gNxdn.syncs == s_vm_syncs && s_vout == s_vin)
+		if (gNxdn.syncs == s_vm_syncs && s_vout == s_vin) {
 			gNxdnInvert = !gNxdnInvert;
+			s_vm_said = 0;                               // the call is over: the next one is said again
+		}
 		s_vm_syncs = gNxdn.syncs;
 	}
 }

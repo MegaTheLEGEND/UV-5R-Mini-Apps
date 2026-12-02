@@ -12,6 +12,7 @@
 //   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
 //   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
+#define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "driver/bk4819.h"
@@ -513,7 +514,23 @@ static bool command(const char *s0)
 // here in the background: the wire's samples through the decoder, the voice on the speaker. Ended (tick(false)) when another app
 // opens or the side, its mode or frequency changes; the radio's own settings back with RADIO_Apply.
 static bool     s_vmode;
-static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs;
+static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs, s_vm_said;
+
+static void vm_who(void)                                 // who talks, on the main screen once a call (as other radios show it)
+{
+	uint32_t now = (uint32_t)s_tg << 16 ^ s_src ^ (s_enc ? 0x80000000u : 0u);
+	char b[24], *o;
+
+	if (!s_tg || now == s_vm_said)
+		return;
+	s_vm_said = now;
+	o = PutInt(Put(b, "TG "), s_tg);
+	if (s_enc)
+		Put(o, " ENCRYPTED");
+	else if (s_src)
+		PutInt(Put(o, " FROM "), (int)s_src);
+	APP_ModeSay(b, s_enc ? COLOR_WARN : COLOR_INFO);
+}
 
 static void vm_regs(void)                                // the receive filters off, 12.5 kHz, the chip's own sound down; again after the radio
 {
@@ -565,6 +582,7 @@ static void vm_tick(bool run)
 	}
 	C4FM_Poll();
 	sound();
+	vm_who();
 	now = ms();
 	if (now - s_vm_ms >= 250u) {
 		s_vm_ms = now;
@@ -574,8 +592,13 @@ static void vm_tick(bool run)
 	}
 	if (now - s_vm_flip >= 2000u) {                      // no frame sync in 2 s: the levels the other way up
 		s_vm_flip = now;
-		if (gC4fm.syncs == s_vm_syncs && s_vout == s_vin)
+		if (gC4fm.syncs == s_vm_syncs && s_vout == s_vin) {
 			s_inv = !s_inv;
+			s_tg = 0;                                    // the call is over: the next one is said again
+			s_src = 0;
+			s_enc = false;
+			s_vm_said = 0;
+		}
 		s_vm_syncs = gC4fm.syncs;
 	}
 }
