@@ -1,0 +1,17 @@
+{
+  "name": "RX-P25",
+  "title": "RX-P25",
+  "version": "1.0",
+  "category": "Listen",
+  "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and shows the talkgroup and who talks. Voice frames can go to a PC over the cable; encrypted calls are marked, not decoded. Receive only.",
+  "sources": [
+    "rxp25.c",
+    "c4fm.c",
+    "c4fm.h",
+    "tsbk.c",
+    "tsbk.h",
+    "systems.h"
+  ],
+  "needs": "WIRE_Start",
+  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
+}

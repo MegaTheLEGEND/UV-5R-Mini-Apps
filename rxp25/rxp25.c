@@ -1,0 +1,611 @@
+// RX-P25: P25 Phase 1 from the receive-audio wire. The BK4819's demodulated audio goes by a wire to the processor's pin 34 (PC6); the
+// system reads it 24 000 times a second in an interrupt (WIRE_Start); c4fm.c finds the frames, tsbk.c reads the control channel.
+//
+// On the radio:  MENU listens on the side's frequency (again: stops)     1 scans the sites in systems.h, or what the sweep found
+//                2 sweeps 5 MHz up from the side's frequency             3 follows the strongest control channel found: each call
+//                * turns the levels upside down                          EXIT stops, or leaves
+// From a PC (the cable, tools/radiomon.py `!app ...`; the radio does nothing else meanwhile):
+//   f F       listen on F (10 Hz units)                 x   stop            l SEC  decode that long (up to 40)     s  the totals
+//   q F       probe F (1.5 s each way up)
+//   n         probe the list once, a line each          w LO HI   sweep LO..HI (12.5 kHz steps, at most 2 MHz; decodes what stands 8 dB over the floor)
+//   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
+//   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
+#include "app/userapp.h"
+#include "app/monitor.h"
+#include "driver/bk4819.h"
+#include "driver/system.h"
+#include "c4fm.h"
+#include "tsbk.h"
+#include "systems.h"
+
+void *malloc(size_t n);
+void free(void *p);
+
+#define NHIT    6u
+#define NLOG    5u
+#define OVER    8                                        // dB over the noise floor: the sweep decodes such a channel
+#define SITES   (sizeof SITE / sizeof SITE[0])
+#define GROUPS  (sizeof GROUP / sizeof GROUP[0])
+
+typedef struct { uint32_t f; int16_t dbm; uint16_t nac; uint8_t tsbk, ldu; } Hit_t;
+typedef struct { uint16_t tg, secs; uint32_t src, f; bool enc; } Call_t;
+
+static void    *s_rx;
+static Hit_t    s_hit[NHIT];
+static Call_t   s_log[NLOG];
+static uint8_t  s_nh, s_nlog, s_mode, s_row;           // mode: 0 still, 1 list, 2 sweep, 3 follow, 4 listen
+static uint32_t s_freq, s_now, s_at, s_cc, s_miss, s_next, s_lo;
+static uint16_t s_keep2b, s_keep43;
+static int16_t  s_dbm, s_floor = -100;                  // s_floor: the quietest channel the sweep has met
+static bool     s_on, s_stream, s_inv, s_enc;
+static uint32_t s_src;
+static uint16_t s_tg;
+
+static uint32_t ms(void)                                 // the app's clock stands still while it holds the radio: this one runs
+{
+	return (uint32_t)(((uint64_t)SYSTEM_Raw() * 1000u) / SYSTEM_TicksPerSec());
+}
+
+// ---- what the decoder hands over ----
+void C4FM_Tsbk(const uint8_t m[10]) { P25_Tsbk(m, ms()); }
+void C4FM_Lc(const uint8_t lc[9])
+{
+	if (!(lc[0] & 0x3Fu)) {                          // group voice: talkgroup in 4-5, source in 6-8
+		s_tg = (uint16_t)(lc[4] << 8 | lc[5]);
+		s_src = (uint32_t)lc[6] << 16 | (uint32_t)lc[7] << 8 | lc[8];
+	}
+}
+void C4FM_Es(const uint8_t es[12]) { s_enc = es[9] != 0x80u && es[9] != 0; }
+void C4FM_Voice(const uint8_t bits[18])
+{
+	static const char H[] = "0123456789ABCDEF";
+	char b[44], *o = b;
+
+	if (!s_stream)
+		return;
+	*o++ = '@';
+	*o++ = 'a';
+	*o++ = ' ';
+	for (unsigned i = 0; i < 18u; i++) {
+		*o++ = H[bits[i] >> 4];
+		*o++ = H[bits[i] & 15u];
+	}
+	*o = 0;
+	MON_Line(b);
+}
+
+// ---- the receiver and the wire ----
+static const char *num(const char *s, uint32_t *v)
+{
+	while (*s == ' ')
+		s++;
+	for (*v = 0; *s >= '0' && *s <= '9'; s++)
+		*v = *v * 10u + (uint32_t)(*s - '0');
+	return s;
+}
+
+static char *fq(char *o, uint32_t f)                     // 85101250 -> "851.01250"
+{
+	uint32_t r = f % 100000u;
+	o = PutInt(o, (int)(f / 100000u));
+	*o++ = '.';
+	for (uint32_t d = 10000u; d; d /= 10u)
+		*o++ = (char)('0' + r / d % 10u);
+	*o = 0;
+	return o;
+}
+
+static void wait_ms(uint32_t ms)
+{
+	uint32_t t0 = SYSTEM_Raw(), n = (uint32_t)(((uint64_t)SYSTEM_TicksPerSec() * ms) / 1000u);
+	while (SYSTEM_Raw() - t0 < n)
+		;
+}
+
+static int16_t dbm(void) { return (int16_t)((int)(BK4819_ReadRegister(0x67) & 0x1FFu) / 2 - 160); }
+
+static void listen(uint32_t f)                           // squelch open, the receive filters off, the 12.5 kHz filter
+{
+	if (!s_on) {
+		RADIO_ProbeBegin();
+		s_keep2b = BK4819_ReadRegister(0x2B);
+		s_keep43 = BK4819_ReadRegister(0x43);
+	}
+	s_on = true;
+	s_freq = s_now = f;
+	RADIO_ProbeListen(f);
+	BK4819_WriteRegister(0x2B, (uint16_t)(s_keep2b | 0x0700u));
+	BK4819_WriteRegister(0x43, 0x4048);
+}
+
+static void quiet(void)
+{
+	if (!s_on)
+		return;
+	BK4819_WriteRegister(0x2B, s_keep2b);
+	BK4819_WriteRegister(0x43, s_keep43);
+	RADIO_ProbeEnd();
+	s_on = false;
+}
+
+static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt (driver/wire.h): into the decoder's ring
+{
+	int16_t b[WIRE_BLOCK];
+
+	if (!s_inv) {
+		C4FM_Feed24(x, n);
+		return;
+	}
+	for (uint32_t i = 0; i < n && i < WIRE_BLOCK; i++)
+		b[i] = (int16_t)-x[i];
+	C4FM_Feed24(b, n);
+}
+
+static void decode_ms(uint32_t len)                      // the wire's samples through the decoder for ms; the radio waits meanwhile
+{
+	uint32_t t0 = ms();
+
+	C4FM_Reset(s_rx);
+	if (!WIRE_Start(tap)) {
+		s_miss = 0xFFFFFFFFu;
+		return;
+	}
+	while (ms() - t0 < len) {
+		C4FM_Poll();
+		SYSTEM_WatchdogClear();
+	}
+	WIRE_Stop();
+	C4FM_Poll();
+	s_miss = WIRE_Filled() + gC4fm.lost;
+}
+
+// ---- finding P25 ----
+static bool p25_seen(void) { return gC4fm.tsbk_ok >= 2u || gC4fm.ldus >= 2u; }
+
+static void keep_hit(uint32_t f)
+{
+	unsigned i;
+	for (i = 0; i < s_nh && s_hit[i].f != f; i++)
+		;
+	if (i == s_nh) {
+		if (s_nh < NHIT)
+			s_nh++;
+		else
+			for (i = 0; i + 1u < NHIT; i++)
+				s_hit[i] = s_hit[i + 1u];
+		i = s_nh - 1u;
+	}
+	s_hit[i].f = f;
+	s_hit[i].dbm = s_dbm;
+	s_hit[i].nac = gC4fm.nac;
+	s_hit[i].tsbk = (uint8_t)(gC4fm.tsbk_ok > 255u ? 255u : gC4fm.tsbk_ok);
+	s_hit[i].ldu = (uint8_t)(gC4fm.ldus > 255u ? 255u : gC4fm.ldus);
+}
+
+static bool probe(uint32_t f, bool say)                  // 1.5 s each way up
+{
+	char b[100], *o;
+	bool inv0 = s_inv, got = false;
+
+	listen(f);
+	wait_ms(60);
+	s_dbm = dbm();
+	for (unsigned t = 0; t < 2u && !got; t++) {
+		s_inv = t ? !inv0 : inv0;
+		decode_ms(1500);
+		got = p25_seen();
+		if (say) {
+			o = fq(Put(b, "@n "), f);
+			o = PutInt(Put(o, " dbm "), s_dbm);
+			o = PutInt(Put(o, " syncs "), (int)gC4fm.syncs);
+			o = PutInt(Put(o, " tsbk "), (int)gC4fm.tsbk_ok);
+			o = PutInt(Put(o, " ldu "), (int)gC4fm.ldus);
+			o = PutInt(Put(o, " nac "), gC4fm.nac);
+			o = PutInt(Put(o, " inv "), s_inv);
+			Put(o, got ? " P25" : "");
+			MON_Line(b);
+		}
+	}
+	if (got)
+		keep_hit(f);
+	else
+		s_inv = inv0;
+	return got;
+}
+
+static uint32_t sweep(uint32_t lo, uint32_t hi, uint32_t most, bool say)   // returns where it stopped
+{
+	char b[50], *o;
+	uint32_t f = lo, n = 0;
+	int16_t low = 0;
+
+	for (uint32_t g = lo; g <= hi && g < lo + 32u * 1250u; g += 1250u) {   // the floor: the quietest of the first 32
+		listen(g);
+		wait_ms(25);
+		if (dbm() < low)
+			low = dbm();
+		SYSTEM_WatchdogClear();
+	}
+	s_floor = low;
+	for (; f <= hi && n < most; f += 1250u, n++) {
+		listen(f);
+		wait_ms(25);
+		s_dbm = dbm();
+		SYSTEM_WatchdogClear();
+		if (s_dbm < s_floor)
+			s_floor = s_dbm;
+		if (s_dbm < s_floor + OVER)
+			continue;
+		if (say) {
+			o = fq(Put(b, "@w "), f);
+			PutInt(Put(o, " dbm "), s_dbm);
+			MON_Line(b);
+		}
+		probe(f, say);
+	}
+	return f;
+}
+
+// ---- following a control channel ----
+static const char *group(uint16_t tg)
+{
+	for (unsigned i = 0; i < GROUPS; i++)
+		if (GROUP[i].tg && GROUP[i].tg == tg)
+			return GROUP[i].name;
+	return 0;
+}
+
+static void say_call(const char *what, const Call_t *c)
+{
+	char b[100], *o;
+
+	o = PutInt(Put(Put(b, what), " tg "), c->tg);
+	o = PutInt(Put(o, " src "), (int)c->src);
+	o = fq(Put(o, " f "), c->f);
+	o = PutInt(Put(o, " secs "), c->secs);
+	Put(o, c->enc ? " encrypted" : "");
+	MON_Line(b);
+}
+
+static void follow(const P25Call_t *g, bool say)         // on the voice channel while it has voice (2 minutes at most)
+{
+	Call_t c = { g->tg, 0, g->src, g->freq, (g->opts & 0x40u) != 0 };
+
+	if (say)
+		say_call("@g grant", &c);
+	s_tg = 0;
+	s_src = 0;
+	s_enc = false;
+	listen(g->freq);
+	for (unsigned k = 0; k < 120u; k++) {
+		decode_ms(1000);
+		if (!gC4fm.ldus)
+			break;
+		if (s_tg) {
+			c.tg = s_tg;
+			c.src = s_src ? s_src : c.src;
+		}
+		c.enc |= s_enc;
+		c.secs = (uint16_t)(k + 1u);
+	}
+	for (unsigned i = NLOG - 1u; i; i--)
+		s_log[i] = s_log[i - 1u];
+	s_log[0] = c;
+	if (s_nlog < NLOG)
+		s_nlog++;
+	if (say)
+		say_call("@g end", &c);
+	listen(s_cc);
+}
+
+static void follow_step(bool say)                        // a second on the control channel, then the newest call with a frequency
+{
+	static uint32_t last_end;
+	static uint16_t last_tg;
+	uint32_t t0 = ms();
+
+	listen(s_cc);
+	s_dbm = dbm();
+	decode_ms(1000);
+	for (unsigned i = 0; i < P25_CALLS; i++) {
+		const P25Call_t *g = &gP25.call[i];
+		if (!g->tg || g->at < t0 || !g->freq || g->freq == s_cc)
+			continue;
+		if (g->tg == last_tg && ms() - last_end < 2000u)   // just left it: give the next one a chance
+			continue;
+		P25Call_t c = *g;
+		follow(&c, say);
+		last_tg = c.tg;
+		last_end = ms();
+		return;
+	}
+}
+
+// ---- the PC ----
+static void totals(void)
+{
+	char b[150], *o;
+
+	o = PutInt(Put(b, "@s syncs "), (int)gC4fm.syncs);
+	o = PutInt(Put(o, " nids "), (int)gC4fm.nids);
+	o = PutInt(Put(o, " bad "), (int)gC4fm.nid_bad);
+	o = PutInt(Put(o, " tsbk "), (int)gC4fm.tsbk_ok);
+	o = PutInt(Put(o, " bad "), (int)gC4fm.tsbk_bad);
+	o = PutInt(Put(o, " ldu "), (int)gC4fm.ldus);
+	o = PutInt(Put(o, " nac "), gC4fm.nac);
+	o = PutInt(Put(o, " missed "), (int)s_miss);
+	o = PutInt(Put(o, " wacn "), (int)gP25.wacn);
+	o = PutInt(Put(o, " sys "), gP25.sys);
+	o = PutInt(Put(o, " site "), gP25.site);
+	o = PutInt(Put(o, " bands "), gP25.bands);
+	o = PutInt(Put(o, " grants "), (int)gP25.grants);
+	o = PutInt(Put(o, " tg "), s_tg);
+	o = PutInt(Put(o, " src "), (int)s_src);
+	PutInt(Put(o, " inv "), s_inv);
+	MON_Line(b);
+}
+
+static bool command(const char *s0)
+{
+	char b[80], *o;
+	uint32_t v, w;
+
+	if (!s_rx)
+		return false;
+	switch (*s0) {
+	case 'f':
+		num(s0 + 1, &v);
+		if (v < 1800000u || v > 130000000u)
+			return false;
+		listen(v);
+		fq(Put(b, "@f "), v);
+		MON_Line(b);
+		return true;
+	case 'x':
+		quiet();
+		MON_Line("@x");
+		return true;
+	case 'i':
+		s_inv = !s_inv;
+		totals();
+		return true;
+	case 'l':
+		num(s0 + 1, &v);
+		if (v < 1u || v > 40u || !s_on)
+			return false;
+		decode_ms(v * 1000u);
+		totals();
+		return true;
+	case 's':
+		totals();
+		return true;
+	case 'q':
+		num(s0 + 1, &v);
+		if (v < 1800000u || v > 130000000u)
+			return false;
+		probe(v, true);
+		quiet();
+		MON_Line("@q done");
+		return true;
+	case 'n':
+		for (unsigned i = 0; i < SITES; i++)
+			for (unsigned j = 0; j < 4u; j++)
+				if (SITE[i].cc[j])
+					probe(SITE[i].cc[j], true);
+		quiet();
+		MON_Line("@n done");
+		return true;
+	case 'w':
+		num(num(s0 + 1, &v), &w);
+		if (v < 1800000u || w > 130000000u || w < v || w - v > 200000u)
+			return false;
+		sweep(v, w, 0xFFFFFFFFu, true);
+		quiet();
+		MON_Line("@w done");
+		return true;
+	case 't': {
+		uint32_t t0 = ms();
+		num(num(s0 + 1, &v), &w);
+		if (v < 1800000u || v > 130000000u || w < 1u || w > 600u)
+			return false;
+		s_cc = v;
+		while (ms() - t0 < w * 1000u)
+			follow_step(true);
+		quiet();
+		MON_Line("@t done");
+		return true;
+	}
+	case 'p':
+		s_stream = !s_stream;
+		MON_Line(s_stream ? "@p on" : "@p off");
+		return true;
+	case 'g':
+		for (unsigned i = 0; i < s_nh; i++) {
+			o = fq(Put(b, "@h "), s_hit[i].f);
+			o = PutInt(Put(o, " dbm "), s_hit[i].dbm);
+			o = PutInt(Put(o, " nac "), s_hit[i].nac);
+			o = PutInt(Put(o, " tsbk "), s_hit[i].tsbk);
+			PutInt(Put(o, " ldu "), s_hit[i].ldu);
+			MON_Line(b);
+		}
+		for (unsigned i = 0; i < s_nlog; i++)
+			say_call("@l", &s_log[i]);
+		MON_Line("@g done");
+		return true;
+	}
+	return false;
+}
+
+// ---- on the radio ----
+static void enter(void)
+{
+	APP_HoldSaves(true);
+	APP_OwnSide();
+	s_rx = malloc(C4FM_ROOM);
+	C4FM_Reset(s_rx);
+	P25_Reset();
+	s_on = false;
+	s_mode = 0;
+	gMonApp = command;
+}
+
+static void leave(void)
+{
+	gMonApp = 0;
+	quiet();
+	C4FM_Reset(0);
+	free(s_rx);
+	s_rx = 0;
+	APP_HoldSaves(false);
+}
+
+static AppsResult_t key(KEY_Code_t k)
+{
+	if (k == KEY_ACT_EXIT) {
+		if (!s_mode)
+			return APPS_EXIT;
+		s_mode = 0;
+		quiet();
+		return APPS_STAY;
+	}
+	if (!s_rx)
+		return APPS_STAY;
+	if (k == KEY_ACT_MENU) {
+		s_mode = s_mode == 4u ? 0u : 4u;
+		if (!s_mode)
+			quiet();
+		P25_Reset();
+	} else if (k == KEY_1) {
+		s_mode = 1;
+		s_at = 0;
+	} else if (k == KEY_2) {
+		s_mode = 2;
+		s_lo = gVfo.freq;
+		s_at = s_lo;
+	} else if (k == KEY_3) {
+		unsigned b = 0;
+		for (unsigned i = 1; i < s_nh; i++)
+			if (s_hit[i].dbm > s_hit[b].dbm && s_hit[i].tsbk)
+				b = i;
+		s_cc = s_nh ? s_hit[b].f : gVfo.freq;
+		P25_Reset();
+		s_mode = 3;
+	} else if (k == KEY_STAR) {
+		s_inv = !s_inv;
+	}
+	return APPS_STAY;
+}
+
+static void step(void)                                   // one piece of the work, between two pictures
+{
+	switch (s_mode) {
+	case 1: {
+		uint32_t n = 0, f = 0;                           // the sites' control channels, or else what was found
+		for (unsigned i = 0; i < SITES && !f; i++)
+			for (unsigned j = 0; j < 4u && !f; j++)
+				if (SITE[i].cc[j] && n++ == s_at % 24u)
+					f = SITE[i].cc[j];
+		if (!n) {
+			if (!s_nh) {
+				s_mode = 2;                              // nothing to scan: sweep first
+				s_lo = s_at = gVfo.freq;
+				return;
+			}
+			f = s_hit[s_at % s_nh].f;
+		} else if (!f) {
+			s_at = 0;
+			return;
+		}
+		probe(f, false);
+		s_at++;
+		return;
+	}
+	case 2:
+		if (s_at < s_lo || s_at > s_lo + 500000u)
+			s_at = s_lo;
+		s_at = sweep(s_at, s_lo + 500000u, 24u, false);
+		if (s_at > s_lo + 500000u)
+			s_at = s_lo;
+		return;
+	case 3:
+		follow_step(false);
+		return;
+	case 4:
+		if (!s_on || s_freq != gVfo.freq)
+			listen(gVfo.freq);
+		s_dbm = dbm();
+		decode_ms(1000);
+		return;
+	}
+}
+
+static AppsResult_t tick(bool full)
+{
+	char b[40], *o = b;
+
+	if (full) {
+		Clear("RX-P25", "RX ONLY");
+		s_row = 0;
+	}
+	if (s_row >= 10u) {
+		if (s_mode && s_rx) {
+			step();
+			s_row = 0;
+			return APPS_STAY;
+		}
+		if (gAppsUptimeMs < s_next)
+			return APPS_STAY;
+		s_next = gAppsUptimeMs + 500u;
+		s_row = 0;
+	}
+	b[0] = 0;
+	switch (s_row) {
+	case 0:
+		Put(b, !s_rx ? "NO ROOM" : s_mode == 1u ? "SCAN" : s_mode == 2u ? "SWEEP 5 MHZ" : s_mode == 3u ? "FOLLOWING" :
+		       s_mode == 4u ? "LISTENING" : "MENU 1 2 3: SEE HELP");
+		break;
+	case 1:
+		if (s_mode)
+			Put(PutInt(Put(fq(b, s_now), " "), s_dbm), " DBM");
+		break;
+	case 2:
+		if (s_mode == 3u || s_mode == 4u) {
+			o = PutInt(Put(b, "NAC "), gC4fm.nac);
+			PutInt(Put(o, " SITE "), gP25.site);
+		} else {
+			PutInt(Put(b, "P25 FOUND ON "), s_nh);
+		}
+		break;
+	case 3:
+		if (s_mode == 3u || s_mode == 4u)
+			PutInt(Put(PutInt(Put(b, "MSGS "), (int)gP25.msgs), " CALLS "), (int)gP25.grants);
+		break;
+	case 9:
+		Put(b, s_inv ? "* LEVELS: FLIPPED" : "* LEVELS: NORMAL");
+		break;
+	default:
+		if (s_mode == 3u || s_mode == 4u) {
+			unsigned i = s_row - 4u;
+			if (s_mode == 4u && i == 0u && s_tg) {
+				const char *n = group(s_tg);
+				o = n ? Put(b, n) : PutInt(Put(b, "TG "), s_tg);
+				Put(o, s_enc ? " ENC" : "");
+			} else if (s_mode == 3u && i < s_nlog) {
+				const Call_t *c = &s_log[i];
+				const char *n = group(c->tg);
+				o = n ? Put(b, n) : PutInt(b, c->tg);
+				o = PutInt(Put(o, " "), c->secs);
+				Put(o, c->enc ? "S ENC" : "S");
+			}
+		} else if (s_row - 4u < s_nh) {
+			const Hit_t *h = &s_hit[s_row - 4u];
+			PutInt(Put(PutInt(Put(fq(b, h->f), " "), h->dbm), " N"), h->nac);
+		}
+	}
+	Print(s_row, b, s_row < 4u ? COLOR_TEXT : COLOR_DIM);
+	s_row++;
+	return APPS_STAY;
+}
+
+USER_APP_RX("RX-P25", enter, key, tick, leave,
+            "MENU  LISTEN HERE\n1     SCAN FOUND/SITES\n2     SWEEP 5 MHZ UP\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE\nNEEDS THE RX WIRE");
