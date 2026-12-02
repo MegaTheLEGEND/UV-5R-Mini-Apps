@@ -1,9 +1,9 @@
 {
   "name": "RX-P25",
   "title": "RX-P25",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Listen",
-  "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only.",
+  "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only. Or set MODULATION to RX-P25 and the main screen plays P25 voice on its frequency.",
   "sources": [
     "rxp25.c",
     "c4fm.c",
@@ -22,7 +22,7 @@
     "ecc_const.h",
     "systems.h"
   ],
-  "needs": "FMRX_PcmStart",
-  "news": "The voice on the speaker, no PC needed",
+  "needs": "gAppMode",
+  "news": "MODULATION can be RX-P25: P25 voice on the main screen",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
 }

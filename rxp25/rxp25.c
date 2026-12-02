@@ -11,6 +11,7 @@
 //   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
 //   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
 //   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
+#define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "driver/bk4819.h"
@@ -507,8 +508,110 @@ static bool command(const char *s0)
 }
 
 // ---- on the radio ----
+// ---- as a mode of the main screen (MODULATION: this app's name) ----
+// The system enters the app with gAppMode set (the main screen's frequency, already tuned) and leaves it at once; it then goes on
+// here in the background: the wire's samples through the decoder, the voice on the speaker. Ended (tick(false)) when another app
+// opens or the side, its mode or frequency changes; the radio's own settings back with RADIO_Apply.
+static bool     s_vmode;
+static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs;
+
+static void vm_regs(void)                                // the receive filters off, 12.5 kHz, the chip's own sound down; again after the radio
+{
+	uint16_t r = BK4819_ReadRegister(0x2B);
+
+	if ((r & 0x0700u) != 0x0700u)
+		BK4819_WriteRegister(0x2B, (uint16_t)(r | 0x0700u));
+	if (BK4819_ReadRegister(0x43) != 0x4048u)
+		BK4819_WriteRegister(0x43, 0x4048);
+	r = BK4819_ReadRegister(0x48);
+	if (r & 0xFu)
+		BK4819_WriteRegister(0x48, (uint16_t)(r & ~0xFu));
+}
+
+static void vm_free(void)
+{
+	WIRE_Stop();
+	C4FM_Reset(0);
+	if (s_sound)
+		FMRX_PcmStop();
+	s_sound = false;
+	VOICE_Reset(0);
+	free(s_pcm);
+	free(s_vq);
+	free(s_vroom);
+	free(s_rx);
+	s_pcm = 0;
+	s_vq = 0;
+	s_vroom = 0;
+	s_rx = 0;
+}
+
+static void vm_end(void)
+{
+	if (!s_vmode)
+		return;
+	vm_free();
+	RADIO_Apply();
+	s_vmode = false;
+}
+
+static void vm_tick(bool run)
+{
+	uint32_t now;
+
+	if (!run) {
+		vm_end();
+		return;
+	}
+	C4FM_Poll();
+	sound();
+	now = ms();
+	if (now - s_vm_ms >= 250u) {
+		s_vm_ms = now;
+		vm_regs();
+		if (s_vout == s_vin && s_pout == s_pin)
+			sound_end();
+	}
+	if (now - s_vm_flip >= 2000u) {                      // no frame sync in 2 s: the levels the other way up
+		s_vm_flip = now;
+		if (gC4fm.syncs == s_vm_syncs && s_vout == s_vin)
+			s_inv = !s_inv;
+		s_vm_syncs = gC4fm.syncs;
+	}
+}
+
+static void vm_start(void)
+{
+	s_rx = malloc(C4FM_ROOM);
+	s_vroom = malloc(VOICE_ROOM);
+	s_vq = malloc(VQ * 18u);
+	s_pcm = malloc(PCMN * 2u);
+	s_vin = s_vout = s_pin = s_pout = 0;
+	s_sound = false;
+	s_play = true;
+	if (!s_rx || !s_vroom || !s_vq || !s_pcm) {
+		vm_free();
+		return;
+	}
+	C4FM_Reset(s_rx);
+	VOICE_Reset(s_vroom);
+	vm_regs();
+	if (!WIRE_Start(tap)) {
+		vm_free();
+		RADIO_Apply();
+		return;
+	}
+	s_vm_ms = s_vm_flip = ms();
+	s_vm_syncs = 0;
+	s_vmode = true;
+}
+
 static void enter(void)
 {
+	if (gAppMode) {                                       // as the main screen's mode
+		vm_start();
+		return;
+	}
 	APP_HoldSaves(true);
 	APP_OwnSide();
 	s_rx = malloc(C4FM_ROOM);
@@ -528,6 +631,11 @@ static void enter(void)
 
 static void leave(void)
 {
+	if (s_vmode) {
+		if (!APP_Background(vm_tick))
+			vm_end();
+		return;
+	}
 	gMonApp = 0;
 	quiet();
 	C4FM_Reset(0);
