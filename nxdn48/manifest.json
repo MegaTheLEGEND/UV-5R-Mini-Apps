@@ -1,0 +1,25 @@
+{
+  "name": "NXDN48",
+  "title": "NXDN48",
+  "version": "1.0",
+  "category": "Listen",
+  "description": "NXDN48 and NXDN96 from the receive-audio wire: finds control channels (scans the memory channels or sweeps 450-470 MHz), shows the site and its calls, follows each call to its traffic channel and plays the voice on the speaker, with who talks to which group on the screen. Encrypted calls stay silent. Receive only.",
+  "sources": [
+    "nxdn48.c",
+    "nxdn.c",
+    "nxdn.h",
+    "avoice.c",
+    "avoice.h",
+    "mbe_mbelib.c",
+    "mbe_ambe3600x2450.c",
+    "mbe_ecc.c",
+    "mbe_sys.h",
+    "mbelib.h",
+    "mbelib_const.h",
+    "ambe3600x2450_const.h",
+    "ecc_const.h"
+  ],
+  "needs": "FMRX_PcmStart",
+  "news": "NXDN voice on the speaker, no PC needed",
+  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
+}
