@@ -4,6 +4,9 @@
 // NXDN48 receiver. The facts are from MMDVMHost's NXDN code (GPL); this is written anew from them, nothing copied.
 // 10 samples a symbol. A short low pass, then the frame sync word (10 symbols, -3 +1 -3 +3 -3 -3 +3 +3 -1 +3) by correlation gives
 // the timing, a level's size and the middle; the next 182 symbols are sliced, the frame is unscrambled, then:
+//   (on a radio the levels drift and the sample clock is not the sender's: the middle and the level's size follow the decided
+//   symbols, the timing follows the crossings between them; in a call the next sync is looked for where it is due, a weaker one
+//   is taken there, and a missing one is stepped over with the frame read where it should be)
 //   LICH   8 bits, each sent followed by a 1: RF channel type, function, option, direction, parity
 //   SACCH  60 bits after it: interleaved 12 x 5, punctured, rate 1/2 K=5 code (1+D3+D4, 1+D+D2+D4), 26 bits + CRC-6
 //          (x^6+x^5+x^2+x+1, start 0x3F): 2 bits part number, 6 bits RAN, 18 bits of a message that takes four frames
@@ -32,8 +35,12 @@ typedef struct {
 	volatile uint32_t in;
 	uint32_t out, n, b_at, sym_at, nsym;
 	float    lp[5], h[HIST];
-	float    best, a, m;
+	float    best, a, m, frac, ba, bm;           // frac: the symbol's time past sym_at, in samples
 	bool     on;
+	int8_t   last;                       // the level decided before
+	uint8_t  call, l0;                   // frames still in a call (the last LICH good), that LICH
+	bool     blind;                      // this frame was begun without its sync: a real one found meanwhile wins
+	uint32_t due;                        // in a call: where the next sync's last symbol is due
 	uint8_t  fr[48];
 	uint8_t  l3[9], mask;
 	uint16_t dec[176];
@@ -235,17 +242,28 @@ static void cac(void)
 static void frame(void)
 {
 	uint8_t l = 0;
+	unsigned ones = 0, diff;
 
 	for (unsigned i = 0; i < 48u; i++)
 		s->fr[i] ^= SCRAMBLER[i];
-	for (unsigned i = 0; i < 8u; i++)
+	for (unsigned i = 0; i < 8u; i++) {
 		l = (uint8_t)(l << 1 | bit(s->fr, 20u + 2u * i));
+		ones += (unsigned)bit(s->fr, 21u + 2u * i);    // each LICH bit is followed by a 1
+	}
 	gNxdn.last_lich = l;
-	if (((l >> 7 ^ l >> 6 ^ l >> 5 ^ l >> 4) & 1u) != (l & 1u)) {
-		gNxdn.lich_bad++;
-		return;
+	diff = (unsigned)__builtin_popcount((unsigned)(l ^ s->l0));
+	if (((l >> 7 ^ l >> 6 ^ l >> 5 ^ l >> 4) & 1u) != (l & 1u) || ones < 5u) {
+		if (!s->call || diff > 2u || ones < 4u) {       // in a call, near the last one: that one again
+			gNxdn.lich_bad++;
+			if (s->call)
+				s->call--;
+			return;
+		}
+		l = s->l0;
 	}
 	gNxdn.lich_ok++;
+	s->l0 = l;
+	s->call = (l >> 6) ? 3u : 0u;                       // a traffic channel: up to three frames are stepped over
 	switch (l >> 6) {
 	case 0: gNxdn.rcch++; cac(); return;                // control channel (the base sends the long CAC)
 	case 1: case 3: gNxdn.rtch++; break;
@@ -263,18 +281,55 @@ static void frame(void)
 	}
 }
 
-static void symbol(float v)
+static float val(uint32_t k, float f) { float v = at(k); return v + f * (at(k + 1u) - v); }
+
+static void symbol(void)
 {
-	float x = (v - s->m) / (s->a != 0 ? s->a : 1) * (gNxdnInvert ? -1.0f : 1.0f);
+	float sg = gNxdnInvert ? -1.0f : 1.0f, a = s->a != 0 ? s->a : 1;
+	float v = val(s->sym_at, s->frac), x = (v - s->m) / a * sg;
 	unsigned d = x > 2 ? 1u : x > 0 ? 0u : x > -2 ? 2u : 3u;   // +3 01, +1 00, -1 10, -3 11
+	int lv = d == 1u ? 3 : d == 0u ? 1 : d == 2u ? -1 : -3;
+	float e = v - (s->m + sg * a * (float)lv);
 	unsigned k = s->nsym;
 
+	s->m += 0.03f * e;                                   // the middle and the size follow
+	s->a += 0.004f * e * sg * (float)lv;
+	if (s->a < 0.5f * s->ba)                             // never below half what the last sync said
+		s->a = 0.5f * s->ba;
+	if (lv != s->last) {                                   // a crossing: halfway between the two levels in its middle when on time
+		float p = s->frac - (float)SPS * 0.5f, fl = (float)(int)p;
+		if (fl > p)
+			fl -= 1.0f;
+		float vm = val(s->sym_at + (uint32_t)(int32_t)fl, p - fl);
+		float te = (vm - (s->m + sg * a * (float)(lv + s->last) * 0.5f)) / (sg * a * (float)(lv - s->last));
+		te = te > 0.5f ? 0.5f : te < -0.5f ? -0.5f : te;  // over 0: the middle is already near this level: late
+		s->frac -= 0.08f * te * (float)SPS;
+	}
+	s->last = (int8_t)lv;
 	put(s->fr, 2u * k, (int)(d >> 1));
 	put(s->fr, 2u * k + 1u, (int)(d & 1u));
 	if (++s->nsym == 192u) {
 		s->on = false;
+		s->due = s->sym_at + 10u * SPS;                 // the next sync's last symbol
+		s->best = 0;
 		frame();
 	}
+}
+
+static void begin(uint32_t end)                          // a frame whose sync ends at sample end
+{
+	s->on = true;
+	memset(s->fr, 0, sizeof s->fr);
+	for (unsigned i = 0; i < 10u; i++) {                 // the sync's own symbols
+		unsigned d = FSW[i] == 3 ? 1u : FSW[i] == 1 ? 0u : FSW[i] == -1 ? 2u : 3u;
+		put(s->fr, 2u * i, (int)(d >> 1));
+		put(s->fr, 2u * i + 1u, (int)(d & 1u));
+	}
+	s->nsym = 10;
+	s->last = 3;
+	s->sym_at = end + SPS;
+	s->best = 0;
+	s->blind = false;
 }
 
 static void sample(int16_t in)
@@ -290,33 +345,49 @@ static void sample(int16_t in)
 	if (s->n < HIST)
 		return;
 	if (s->on) {
-		while (s->on && s->sym_at < s->n)
-			symbol(at(s->sym_at)), s->sym_at += SPS;
-		return;
+		while (s->on && s->sym_at + 1u < s->n) {
+			symbol();
+			s->sym_at += SPS;
+			while (s->frac >= 1.0f)
+				s->frac -= 1.0f, s->sym_at++;
+			while (s->frac < 0.0f)
+				s->frac += 1.0f, s->sym_at--;
+		}
+		if (s->on && !s->blind)
+			return;
 	}
-	float a, m, r = sync_at(s->n - 1u, &a, &m);
+	uint32_t now = s->n - 1u, w = SPS / 2u;
+	int32_t off = (int32_t)(now - s->due);
+	bool near = s->call && !s->on && off >= -(int32_t)w && off <= (int32_t)w;
+	float a, m, r = sync_at(now, &a, &m);
 	if (gNxdnInvert)
 		a = -a;
-	if (r > 0.8f && a > 0 && r > s->best) {             // upside down is another thing: a wrong match
+	if ((r > 0.87f || (near && r > 0.3f)) && a > 0 && r > s->best) {   // upside down is another thing: a wrong match
 		s->best = r;
-		s->b_at = s->n - 1u;
-		s->a = a;
-		s->m = m;
+		s->b_at = now;
+		s->ba = a;
+		s->bm = m;
 	}
-	if (s->best > 0 && s->n - 1u - s->b_at >= SPS / 2u - 1u) {   // past the peak
+	if (s->best > 0 && now - s->b_at >= SPS / 2u - 1u && !(near && off < (int32_t)w)) {   // past the peak (in a call: the window's end)
 		gNxdn.syncs++;
+		if (s->call && (int32_t)(s->b_at - s->due) >= -(int32_t)w && (int32_t)(s->b_at - s->due) <= (int32_t)w) {
+			s->a = 0.7f * s->a + 0.3f * s->ba;       // the levels followed so far are better than ten symbols'
+			s->m = 0.7f * s->m + 0.3f * s->bm;
+			bool weak = s->best <= 0.87f;
+			begin(s->due);                           // and so is the timing
+			s->blind = weak;                         // a weak one: a strong one found meanwhile wins
+		} else {
+			s->a = s->ba;
+			s->m = s->bm;
+			s->frac = 0;
+			begin(s->b_at);
+		}
 		gNxdn.dev = s->a;
 		gNxdn.mid = s->m;
 		s->best = 0;
-		s->on = true;
-		memset(s->fr, 0, sizeof s->fr);
-		for (unsigned i = 0; i < 10u; i++) {             // the sync's own symbols
-			unsigned d = FSW[i] == 3 ? 1u : FSW[i] == 1 ? 0u : FSW[i] == -1 ? 2u : 3u;
-			put(s->fr, 2u * i, (int)(d >> 1));
-			put(s->fr, 2u * i + 1u, (int)(d & 1u));
-		}
-		s->nsym = 10;
-		s->sym_at = s->b_at + SPS;
+	} else if (s->call && !s->on && off == (int32_t)w) {   // in a call and no sync where it was due: read the frame there all the same
+		begin(s->due);
+		s->blind = true;
 	}
 }
 

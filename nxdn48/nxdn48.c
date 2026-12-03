@@ -16,7 +16,7 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "1.2"
+#define APP_VERSION "1.3"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
 #include "app/userapp.h"
@@ -128,7 +128,18 @@ static void quiet(void)
 
 static uint32_t ms(void) { return (uint32_t)((uint64_t)SYSTEM_Raw() * 1000u / SYSTEM_TicksPerSec()); }
 
-static void tap(const int16_t *x, uint32_t n) { NXDN_Push(x, n); }   // in the wire's interrupt
+// capture for the PC (k, d): the wire's samples, two added into one (12 000 a second), round and round until a signal comes
+static uint16_t *s_cap;
+static uint32_t s_ncap, s_cin, s_cend;
+static volatile bool s_capon;
+
+static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt
+{
+	NXDN_Push(x, n);
+	if (s_capon)
+		for (uint32_t i = 0; i + 1u < n; i += 2u)
+			s_cap[s_cin++ % s_ncap] = (uint16_t)(x[i] + x[i + 1u]);
+}
 
 static void sound(void)                                  // one voice frame into sound if there is room; the sound on to the DAC
 {
@@ -188,6 +199,48 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 		sound();
 		SYSTEM_WatchdogClear();
 	}
+	sound_end();
+}
+
+static int16_t dbm(void);
+
+// k secs: wait up to secs for a frame whose SACCH or CAC passes its CRC (noise never does), the decoder running; keep half
+// the capture before it and after it, half each
+static void capture(uint32_t secs)
+{
+	static const uint32_t TRY[4] = { 16384u, 12288u, 8192u, 4096u };
+	uint32_t t0 = ms(), trig = 0, tms = 0;
+
+	free(s_cap);
+	s_cap = 0;
+	for (unsigned i = 0; i < 4u && !s_cap; i++)
+		s_cap = malloc(TRY[i] * 2u), s_ncap = TRY[i];
+	if (!s_cap)
+		return;
+	NXDN_Reset(s_rx);
+	s_nv = s_nc = 0;
+	s_cin = 0;
+	s_capon = true;
+	if (!WIRE_Start(tap)) {
+		s_capon = false;
+		return;
+	}
+	while (ms() - t0 < secs * 1000u) {
+		NXDN_Poll();
+		sound();
+		SYSTEM_WatchdogClear();
+		if (!tms) {
+			if (gNxdn.sacch_ok + gNxdn.cac_ok) {
+				tms = ms();
+				trig = s_cin;
+			}
+		} else if (s_cin - trig >= s_ncap / 2u)           // half before it, half after
+			break;
+	}
+	s_capon = false;
+	WIRE_Stop();
+	NXDN_Poll();
+	s_cend = s_cin;
 	sound_end();
 }
 
@@ -554,6 +607,32 @@ static bool command(const char *s0)
 	case 's':
 		totals();
 		return true;
+	case 'k':
+		num(s0 + 1, &v);
+		if (v < 1u || v > 300u)
+			return false;
+		capture(v);
+		o = PutInt(Put(b, "@k n "), (int)(s_cap ? (s_cend < s_ncap ? s_cend : s_ncap) : 0));
+		PutInt(Put(o, " dbm "), dbm());
+		MON_Line(b);
+		totals();
+		return true;
+	case 'd': {                                           // d i: the capture's line i, 16 samples in hex, oldest first
+		static const char H[] = "0123456789ABCDEF";
+		uint32_t have = s_cend < s_ncap ? s_cend : s_ncap, first = s_cend - have;
+		num(s0 + 1, &v);
+		if (!s_cap || v * 16u >= have)
+			return false;
+		o = PutInt(Put(b, "@d "), (int)v);
+		*o++ = ' ';
+		for (uint32_t i = v * 16u; i < v * 16u + 16u && i < have; i++) {
+			uint16_t w = s_cap[(first + i) % s_ncap];
+			*o++ = H[w >> 12 & 15u]; *o++ = H[w >> 8 & 15u]; *o++ = H[w >> 4 & 15u]; *o++ = H[w & 15u];
+		}
+		*o = 0;
+		MON_Line(b);
+		return true;
+	}
 	case 't': {
 		uint32_t secs, t0;
 		num(num(s0 + 1, &v), &secs);
@@ -811,6 +890,8 @@ static void leave(void)
 	s_vroom = 0;
 	free(s_cm);
 	s_cm = 0;
+	free(s_cap);
+	s_cap = 0;
 	free(s_vf);
 	free(s_rx);
 	s_vf = 0;

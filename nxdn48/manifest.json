@@ -1,7 +1,7 @@
 {
   "name": "NXDN48",
   "title": "NXDN48",
-  "version": "1.2",
+  "version": "1.3",
   "category": "Listen",
   "description": "NXDN48 and NXDN96 from the receive-audio wire: finds control channels (scans the memory channels or sweeps 450-470 MHz), shows the site and its calls, follows each call to its traffic channel and plays the voice on the speaker, with who talks to which group on the screen. Encrypted calls stay silent. Receive only. Or set MODULATION to NXDN48 and the main screen plays NXDN voice on its frequency.",
   "sources": [
@@ -20,6 +20,6 @@
     "ecc_const.h"
   ],
   "needs": "APP_ModeSay",
-  "news": "As a mode, the group and who talks show on the main screen",
+  "news": "More of each call decoded: the timing and levels follow the signal, and a missed frame sync no longer loses the frame",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
 }
