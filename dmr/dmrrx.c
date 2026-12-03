@@ -1,0 +1,794 @@
+#ifdef __clang__                     // the radio: the processor's float unit, not the library
+#pragma clang attribute push (__attribute__((target("arch=r3"))), apply_to = function)
+#endif
+// DMR receiver. The facts are from ETSI TS 102 361-1 as MMDVMHost's and DSD's sources describe it; written anew, nothing copied.
+// 5 samples a symbol, a root raised cosine low pass (0.2). A burst is 132 symbols (27.5 ms), its middle 24 either a frame sync or,
+// in voice bursts B..F, an EMB with a piece of the link control. A base station sends two slots turn about, each burst after 12
+// symbols of CACH (which says the slot), so one slot's bursts are 288 symbols (60 ms) apart; a handheld sends only its own slot.
+//   syncs      voice and data syncs are each other upside down: a data burst's slot type (Golay 20,8) settles which way up the
+//              levels are
+//   a burst    is read whole once its last symbol has come: the sampling instant tried from -1 to +1 samples, the middle and the
+//              levels' size fitted to the decisions, the closest fit kept
+//   data       slot type: colour code and kind; BPTC(196,96): voice header and terminator (Reed-Solomon 12,9), control blocks,
+//              data and privacy headers (CRC)
+//   voice      three AMBE+2 frames of 72 bits a burst; A has the voice sync, B..F an EMB (QR 16,7,6): colour code, and with B..E
+//              the link control again (BPTC 128,77, 5-bit checksum), so a call joined late is still named
+#include "dmri.h"
+
+Dmr_t gDmr;
+
+#define RING   2048u                 // samples, 85 ms: the wire brings 32 at a time, voice is made between
+#define HIST   1024u                 // filtered samples kept: more than a burst with its CACH
+#define SPS    5u
+#define PERIOD 1440u                 // samples from a burst to the same slot's next (60 ms)
+#define TAIL   276u                  // samples after a sync's last symbol until its burst is all there
+#define NTAP   25u
+#define NPAT   4u
+
+static const float TAP[13] = { 0.019773f, 0.019476f, 0.009174f, -0.009069f, -0.028797f, -0.040830f, -0.036345f, -0.010347f,
+                               0.035814f, 0.093942f, 0.150908f, 0.192462f, 0.207676f };
+
+// the voice syncs (base station, handheld, direct slot 1, direct slot 2); each data sync is its voice sync upside down
+static const uint8_t SYNC[NPAT][6] = {
+	{ 0x75, 0x5F, 0xD7, 0xDF, 0x75, 0xF7 }, { 0x7F, 0x7D, 0x5D, 0xD5, 0x7D, 0xFD },
+	{ 0x5D, 0x57, 0x7F, 0x77, 0x57, 0xFF }, { 0x7D, 0xFF, 0xD5, 0xF5, 0x5D, 0x5F },
+};
+
+enum { P_BS, P_MS, P_DS1, P_DS2 };
+
+typedef struct {
+	bool     on, pend, bs;               // bs: a base station's slot (it has a CACH before it)
+	uint8_t  n;                          // the voice burst due: 1..5 = B..F, 0 = a sync (A, or data)
+	uint8_t  bad, missed, frags;         // EMBs wrong in a row, syncs missed in a row, link control pieces held
+	uint8_t  pat;
+	int8_t   vote;                       // how sure the slot number is
+	bool     voice_sync;                 // the pending sync is a voice sync's shape (sign as found)
+	bool     pi;                         // a privacy header came
+	bool     fresh;                      // src and dst belong to the call now beginning or running
+	uint32_t at, due, seen;              // the pending sync's end; where this slot's next burst's sync would end; the last burst
+	float    r, a, m;                    // the pending sync: how alike, the signed level size, the middle
+	float    ta, tm;                     // the last good burst's level size and middle
+	uint8_t  emb[16];                    // the four pieces, 32 bits each
+} Track_t;
+
+typedef struct {
+	volatile int16_t ring[RING];
+	volatile uint32_t in;
+	uint32_t out, n;
+	float    fir[NTAP];
+	uint8_t  fi;
+	int16_t  h[HIST];
+	int8_t   pat[NPAT][24];
+	float    psum[NPAT], pvar[NPAT];
+	uint32_t b_at;                       // the best sync match not yet taken
+	float    br, ba, bm;
+	uint8_t  bp;
+	Track_t  tr[2];
+	float    sym[144], sym2[144];        // a burst's symbols as sampled, with the CACH's 12 first
+	uint8_t  bits[33], cach[3];
+	uint8_t  m196[196], d96[12], g[128];
+	DmrData_t data;
+} Rx_t;
+
+_Static_assert(sizeof(Rx_t) <= DMR_ROOM, "DMR_ROOM too small");
+
+static Rx_t *s;
+
+void DMR_Reset(void *room)
+{
+	s = 0;
+	memset(&gDmr, 0, sizeof gDmr);
+	gDmr.cc = 0xFF;
+	DMRD_Reset(0);
+	if (!room)
+		return;
+	memset(room, 0, sizeof(Rx_t));
+	Rx_t *p = room;
+	for (unsigned k = 0; k < NPAT; k++) {
+		float sum = 0, sq = 0;
+		for (unsigned i = 0; i < 24u; i++) {
+			int v = (SYNC[k][i >> 2] >> (6u - 2u * (i & 3u)) & 3) == 1 ? 3 : -3;   // 01 is +3, 11 is -3
+			p->pat[k][i] = (int8_t)v;
+			sum += (float)v;
+			sq += (float)(v * v);
+		}
+		p->psum[k] = sum;
+		p->pvar[k] = sq - sum * sum / 24.0f;
+	}
+	DMRD_Reset(&p->data);
+	s = p;
+}
+
+void DMR_Push(const int16_t *x, uint32_t n)
+{
+	Rx_t *p = s;
+
+	if (!p)
+		return;
+	while (n--)
+		p->ring[p->in++ & (RING - 1u)] = *x++;
+}
+
+static float at(uint32_t k) { return (float)s->h[k & (HIST - 1u)]; }
+
+// ---- codes ----
+
+// a Hamming word in bits (one bit a byte), at p[0], p[step], ...: nd data bits then np parity bits, each parity the sum of the
+// data bits in its mask. One wrong bit is put right; false: more than that.
+static bool hamming(uint8_t *p, unsigned step, unsigned nd, unsigned np, const uint16_t *mask)
+{
+	unsigned syn = 0;
+
+	for (unsigned k = 0; k < np; k++) {
+		unsigned v = p[(nd + k) * step];
+		for (unsigned i = 0; i < nd; i++)
+			if (mask[k] >> i & 1u)
+				v ^= p[i * step];
+		syn |= v << k;
+	}
+	if (!syn)
+		return true;
+	for (unsigned i = 0; i < nd + np; i++) {
+		unsigned col = 0;
+		if (i < nd)
+			for (unsigned k = 0; k < np; k++)
+				col |= (mask[k] >> i & 1u) << k;
+		else
+			col = 1u << (i - nd);
+		if (col == syn) {
+			p[i * step] ^= 1u;
+			return true;
+		}
+	}
+	return false;
+}
+
+static const uint16_t H15[4] = { 0x01AF, 0x035E, 0x06BC, 0x04D7 };         // Hamming(15,11,3)
+static const uint16_t H13[4] = { 0x006B, 0x00D7, 0x01AF, 0x0135 };         // Hamming(13,9,3)
+static const uint16_t H16[5] = { 0x01AF, 0x035E, 0x06BC, 0x04D7, 0x0765 }; // Hamming(16,11,4)
+static const uint16_t H7[3]  = { 0x0007, 0x000E, 0x000B };                 // Hamming(7,4,3)
+
+// the slot type's Golay(20,8): the byte, then 12 parity bits; the nearest of the 256 words and how far
+static unsigned golay_decode(uint32_t w, unsigned *dist)
+{
+	unsigned best = 99, pick = 0;
+
+	for (unsigned d = 0; d < 256u; d++) {
+		uint32_t r = d << 11;
+		for (int i = 18; i >= 11; i--)
+			if (r >> i & 1u)
+				r ^= 0xC75u << (i - 11);
+		uint32_t par = r << 1 | (uint32_t)((__builtin_popcount(d) + __builtin_popcount(r)) & 1);
+		unsigned k = (unsigned)__builtin_popcount(w ^ (d << 12 | par));
+		if (k < best)
+			best = k, pick = d;
+	}
+	*dist = best;
+	return pick;
+}
+
+// the EMB's QR(16,7,6)
+static unsigned qr_decode(uint32_t w, unsigned *dist)
+{
+	static const uint16_t ONE[7] = { 0x0273, 0x04E5, 0x09C9, 0x11E2, 0x21B7, 0x411E, 0x804F };
+	unsigned best = 99, pick = 0;
+
+	for (unsigned d = 0; d < 128u; d++) {
+		uint32_t c = 0;
+		for (unsigned i = 0; i < 7u; i++)
+			if (d >> i & 1u)
+				c ^= ONE[i];
+		unsigned k = (unsigned)__builtin_popcount(w ^ c);
+		if (k < best)
+			best = k, pick = d;
+	}
+	*dist = best;
+	return pick;
+}
+
+// the data burst's 196 bits (around the slot type and sync) to 96, into s->d96
+static void bptc196(void)
+{
+	uint8_t *m = s->m196;
+
+	for (unsigned a = 0; a < 196u; a++) {
+		unsigned r = (a * 181u) % 196u;
+		m[a] = (uint8_t)bit(s->bits, r < 98u ? r : r + 68u);
+	}
+	for (unsigned turn = 0; turn < 3u; turn++) {
+		for (unsigned c = 0; c < 15u; c++)
+			hamming(m + 1u + c, 15u, 9u, 4u, H13);
+		for (unsigned r = 0; r < 9u; r++)
+			hamming(m + 1u + r * 15u, 1u, 11u, 4u, H15);
+	}
+	memset(s->d96, 0, sizeof s->d96);
+	unsigned n = 0;
+	for (unsigned r = 0; r < 9u; r++)
+		for (unsigned c = r ? 0u : 3u; c < 11u; c++)
+			put(s->d96, n++, m[1u + r * 15u + c]);
+}
+
+static uint8_t gf_mul(uint8_t a, uint8_t b)          // GF(256), x^8+x^4+x^3+x^2+1
+{
+	unsigned r = 0, x = a;
+	for (; b; b >>= 1) {
+		if (b & 1u)
+			r ^= x;
+		x <<= 1;
+		if (x & 0x100u)
+			x ^= 0x11Du;
+	}
+	return (uint8_t)r;
+}
+
+// Reed-Solomon (12,9), roots a, a^2, a^3: right, or one byte put right
+static bool rs129(uint8_t *c)
+{
+	uint8_t syn[3], root = 1;
+
+	for (unsigned k = 0; k < 3u; k++) {
+		uint8_t v = 0;
+		root = gf_mul(root, 2);
+		for (unsigned i = 0; i < 12u; i++)
+			v = (uint8_t)(gf_mul(v, root) ^ c[i]);
+		syn[k] = v;
+	}
+	if (!(syn[0] | syn[1] | syn[2]))
+		return true;
+	if (!syn[0] || !syn[1] || !syn[2])
+		return false;
+	uint8_t x = 1;                                     // a^j: j the wrong byte's power
+	for (unsigned j = 0; j < 12u; j++, x = gf_mul(x, 2))
+		if (gf_mul(syn[0], x) == syn[1] && gf_mul(syn[1], x) == syn[2]) {
+			for (unsigned e = 1; e < 256u; e++)
+				if (gf_mul((uint8_t)e, x) == syn[0]) {
+					c[11u - j] ^= (uint8_t)e;
+					return true;
+				}
+		}
+	return false;
+}
+
+static bool crc_ok(const uint8_t *d, uint16_t mask)   // 10 bytes and their CRC-CCITT, inverted and masked
+{
+	uint16_t c = 0;
+
+	for (unsigned i = 0; i < 80u; i++) {
+		unsigned top = (unsigned)(c >> 15) ^ (unsigned)bit(d, i);
+		c = (uint16_t)(c << 1);
+		if (top)
+			c ^= 0x1021u;
+	}
+	return (uint16_t)(~c ^ mask) == (uint16_t)(d[10] << 8 | d[11]);
+}
+
+// ---- calls ----
+
+static void call_over(Track_t *k, DmrSlot_t *o)
+{
+	o->voice = false;
+	k->n = 0;
+	k->fresh = false;
+	k->pi = false;
+	k->frags = 0;
+}
+
+// nine bytes of link control: who calls whom
+static void link_control(Track_t *k, DmrSlot_t *o, const uint8_t *c)
+{
+	unsigned flco = c[0] & 0x3Fu, fid = c[1], t = (unsigned)(o - gDmr.t);
+	uint32_t dst = field(c, 24, 24), src = field(c, 48, 24);
+	bool group = flco == 0u;
+
+	if ((fid == 0u || fid == 0x68u) && flco >= 4u && flco <= 7u) {        // the talker alias, a piece
+		DMRD_Alias(t, flco - 4u, c + 2);
+		return;
+	}
+	if (fid == 0x10u && flco >= 0x14u && flco <= 0x17u) {                 // the same, as Motorola sends it
+		DMRD_Alias(t, flco - 0x14u, c + 2);
+		return;
+	}
+	if (fid == 0x10u && (flco == 4u || flco == 7u)) {                     // Capacity Plus: group, private
+		group = flco == 4u;
+		src = field(c, 56, 16);
+		gDmr.sys = DMR_CAPPLUS;
+		gDmr.cap.rest = c[6] & 15u;
+	} else if (flco != 0u && flco != 3u)                                  // group voice, unit to unit; GPS and the rest are left alone
+		return;
+	if (!k->fresh || (o->src && o->src != src))
+		DMRD_AliasClear(t);
+	if (!k->fresh || (o->known && (dst != o->dst || src != o->src || group != o->group)))   // joined late: counted already
+		o->calls++;
+	k->fresh = true;
+	o->known = true;
+	o->dst = dst;
+	o->src = src;
+	o->group = group;
+	o->emerg = (c[2] & 0x80u) != 0;
+	o->enc = k->pi || (c[2] & 0x40u) != 0;
+}
+
+static void data_burst(Track_t *k, DmrSlot_t *o, unsigned type)
+{
+	uint8_t *d = s->d96;
+	unsigned t = (unsigned)(o - gDmr.t);
+
+	if (type > 10u)
+		return;
+	if (type == 9u) {                                  // idle: nothing in this slot
+		call_over(k, o);
+		return;
+	}
+	if (type == 8u || type == 10u) {                   // data blocks, rate 3/4 and 1: their own coding
+		call_over(k, o);
+		DMRD_Block(t, type, s->bits);
+		return;
+	}
+	bptc196();
+	if (type == 1u || type == 2u) {                    // voice header, terminator
+		uint8_t mask = type == 1u ? 0x96u : 0x99u;
+		d[9] ^= mask;
+		d[10] ^= mask;
+		d[11] ^= mask;
+		if (!rs129(d)) {
+			gDmr.lc_bad++;
+			return;
+		}
+		gDmr.lc_ok++;
+		gDmr.sure = true;
+		if (type == 1u && !k->fresh)
+			k->pi = false;
+		link_control(k, o, d);
+		if (type == 2u)
+			call_over(k, o);
+		else
+			o->voice = false;                          // it begins with the next voice sync
+		return;
+	}
+	if (type == 7u) {                                  // a data block, rate 1/2
+		call_over(k, o);
+		DMRD_Block(t, type, d);
+		return;
+	}
+	if (type == 5u) {                                  // a control block's continuation (checked when the last one is in)
+		DMRD_Mbc(t, d, false);
+		return;
+	}
+	if (!crc_ok(d, type == 0u ? 0x6969u : type == 3u ? 0xA5A5u : type == 4u ? 0xAAAAu : 0xCCCCu)) {
+		if (type == 3u)
+			gDmr.csbk_bad++;
+		return;
+	}
+	gDmr.sure = true;
+	if (type == 0u) {                                  // privacy header: the call, or the data, is encrypted
+		k->pi = true;
+		o->enc = true;
+		DMRD_Private(t);
+		return;
+	}
+	call_over(k, o);
+	if (type == 3u) {
+		gDmr.csbk_ok++;
+		gDmr.csbko = d[0] & 0x3Fu;
+		gDmr.csbk_dst = field(d, 32, 24);
+		gDmr.csbk_src = field(d, 56, 24);
+		DMRD_Csbk(t, d);
+	} else if (type == 4u)
+		DMRD_Mbc(t, d, true);
+	else
+		DMRD_Header(t, d);
+}
+
+static void embedded_lc(Track_t *k, DmrSlot_t *o)
+{
+	uint8_t *g = s->g, lc[9] = { 0 };
+	unsigned col, n = 0, crc = 0, sum = 0;
+
+	for (unsigned a = 0; a < 128u; a++)
+		g[a == 127u ? 127u : a * 16u % 127u] = (uint8_t)bit(k->emb, a);
+	for (unsigned r = 0; r < 7u; r++)
+		if (!hamming(g + 16u * r, 1u, 11u, 5u, H16)) {
+			gDmr.lc_bad++;
+			return;
+		}
+	for (col = 0; col < 16u; col++) {                  // the eighth row: each column's parity
+		unsigned v = 0;
+		for (unsigned r = 0; r < 8u; r++)
+			v ^= g[16u * r + col];
+		if (v) {
+			gDmr.lc_bad++;
+			return;
+		}
+	}
+	for (unsigned r = 0; r < 7u; r++)
+		for (unsigned c = 0; c < (r < 2u ? 11u : 10u); c++)
+			put(lc, n++, g[16u * r + c]);
+	for (unsigned r = 2; r < 7u; r++)
+		crc = crc << 1 | g[16u * r + 10u];
+	for (unsigned i = 0; i < 9u; i++)
+		sum += lc[i];
+	if (sum % 31u != crc) {
+		gDmr.lc_bad++;
+		return;
+	}
+	gDmr.lc_ok++;
+	gDmr.sure = true;
+	link_control(k, o, lc);
+}
+
+// ---- a burst ----
+
+// the 144 symbols (12 of CACH, 132 of the burst) of the burst whose sync ends at sample end, shifted by q quarter samples
+static void gather(float *to, uint32_t end, int q)
+{
+	int w = q >= 0 ? q / 4 : -((3 - q) / 4);
+	float f = (float)(q - 4 * w) * 0.25f;
+
+	for (int i = -12; i < 132; i++) {
+		uint32_t k = end + (uint32_t)((i - 77) * (int)SPS + w);
+		float v = at(k);
+		to[i + 12] = v + f * (at(k + 1u) - v);
+	}
+}
+
+static int level(float x) { return x > 2 ? 3 : x > 0 ? 1 : x > -2 ? -1 : -3; }
+
+// the middle and the level size fitted to the burst's own decisions; returns how far off the symbols are
+static float fit(const float *x, float *a, float *m)
+{
+	const float *b = x + 12;
+	float err = 0;
+
+	for (unsigned turn = 0; turn < 3u; turn++) {
+		float sv = 0, sl = 0, sll = 0, svl = 0;
+		for (unsigned i = 0; i < 132u; i++) {
+			float l = (float)level((b[i] - *m) / *a);
+			sv += b[i];
+			sl += l;
+			sll += l * l;
+			svl += b[i] * l;
+		}
+		float den = sll - sl * sl / 132.0f;
+		if (den < 1.0f)
+			break;
+		float na = (svl - sv * sl / 132.0f) / den;
+		if (na < 0.6f * *a)
+			na = 0.6f * *a;
+		if (na > 1.6f * *a)
+			na = 1.6f * *a;
+		*a = na;
+		*m = (sv - na * sl) / 132.0f;
+	}
+	for (unsigned i = 0; i < 132u; i++) {
+		float v = (b[i] - *m) / *a, d = v - (float)level(v);
+		err += d * d;
+	}
+	return err;
+}
+
+// slice the burst at end into s->bits and s->cach as if the levels were the right way up; returns the shift taken, quarter samples
+static int slice(uint32_t end, float a0, float m0)
+{
+	float best = 1e30f, ba = a0, bm = m0;
+	int bq = 0;
+
+	for (int q = -4; q <= 4; q++) {
+		float a = a0, m = m0, e;
+		gather(s->sym2, end, q);
+		e = fit(s->sym2, &a, &m);
+		if (e < best) {
+			best = e;
+			ba = a;
+			bm = m;
+			bq = q;
+			for (unsigned i = 0; i < 144u; i++)
+				s->sym[i] = s->sym2[i];
+		}
+	}
+	for (unsigned i = 0; i < 144u; i++) {
+		int l = level((s->sym[i] - bm) / ba);
+		unsigned d = l == 3 ? 1u : l == 1 ? 0u : l == -1 ? 2u : 3u;      // +3 01, +1 00, -1 10, -3 11
+		uint8_t *to = i < 12u ? s->cach : s->bits;
+		unsigned k = i < 12u ? i : i - 12u;
+		put(to, 2u * k, (int)(d >> 1));
+		put(to, 2u * k + 1u, (int)(d & 1u));
+	}
+	gDmr.dev = ba;
+	gDmr.mid = bm;
+	return bq;
+}
+
+static void turn_over(void)                          // the levels the other way up: each dibit's first bit
+{
+	for (unsigned i = 0; i < 33u; i++)
+		s->bits[i] ^= 0xAAu;
+	for (unsigned i = 0; i < 3u; i++)
+		s->cach[i] ^= 0xAAu;
+}
+
+static uint32_t slot_type_word(void) { return field(s->bits, 98, 10) << 10 | field(s->bits, 156, 10); }
+
+// the CACH's first part (7 of its 24 bits, spread out): which slot the burst after it is
+static void cach(Track_t *k, DmrSlot_t *o)
+{
+	static const uint8_t AT[7] = { 0, 4, 8, 12, 14, 18, 22 };
+	uint8_t w[7];
+
+	for (unsigned i = 0; i < 7u; i++)
+		w[i] = (uint8_t)bit(s->cach, AT[i]);
+	if (!hamming(w, 1u, 4u, 3u, H7))
+		return;
+	uint8_t slot = (uint8_t)(w[1] + 1u);
+	if (o->slot == slot) {
+		if (k->vote < 3)
+			k->vote++;
+	} else if (!o->slot || --k->vote < 0) {
+		o->slot = slot;
+		k->vote = 0;
+	}
+}
+
+static void voice_frames(unsigned t)
+{
+	static const uint16_t FROM[3][2] = { { 0, 0 }, { 72, 156 }, { 192, 192 } };   // a frame's first 36 bits, and its last 36
+
+	for (unsigned f = 0; f < 3u; f++) {
+		uint8_t b[9];
+		for (unsigned i = 0; i < 72u; i++)
+			put(b, i, bit(s->bits, i < 36u ? FROM[f][0] + i : f == 1u ? FROM[f][1] + i - 36u : FROM[f][0] + i));
+		gDmr.voice++;
+		DMR_Voice(t, b);
+	}
+}
+
+// the burst of slot t whose sync (or EMB) ends at sample end; sync: one was found there
+static void burst(unsigned t, uint32_t end, bool sync)
+{
+	Track_t *k = &s->tr[t];
+	DmrSlot_t *o = &gDmr.t[t];
+	float a = sync ? (k->a < 0 ? -k->a : k->a) : k->ta, m = sync ? k->m : k->tm;
+	int q;
+	uint32_t next;
+
+	if (!sync && !o->voice) {                         // nothing due here but a sync
+		k->due = end + PERIOD;
+		return;
+	}
+	q = slice(end, a, m);
+	next = end + PERIOD + (uint32_t)(q >= 2 ? 1 : q <= -2 ? -1 : 0);
+	k->due = next;
+	if (sync) {
+		k->seen = end;
+		bool vshape = k->voice_sync, data = false;
+		unsigned dist, type = 0;
+		// as a data sync the levels' sense is the opposite of the shape found
+		bool dinv = vshape;
+		if (dinv)
+			turn_over();
+		type = golay_decode(slot_type_word(), &dist);
+		if (dist <= 1u || (dist <= 3u && gDmr.sure && dinv == gDmr.inv))
+			data = true;
+		if (data) {
+			gDmr.inv = dinv;
+		} else {
+			turn_over();                              // a voice sync then
+			gDmr.inv = !dinv;
+		}
+		if (k->pat == P_DS1 || k->pat == P_DS2)
+			o->slot = (uint8_t)(k->pat == P_DS1 ? 1u : 2u);
+		if (k->bs)
+			cach(k, o);
+		k->missed = 0;
+		k->ta = gDmr.dev;
+		k->tm = gDmr.mid;
+		if (data) {
+			gDmr.dsync++;
+			if (dist <= 3u) {
+				gDmr.st_ok++;
+				gDmr.cc = (uint8_t)(type >> 4);
+				data_burst(k, o, type & 15u);
+			}
+			return;
+		}
+		gDmr.vsync++;
+		if (!o->voice) {
+			o->voice = true;
+			if (!k->fresh) {                          // no header heard: who it is comes with bursts B..E
+				o->known = false;
+				o->enc = k->pi;
+				o->emerg = false;
+				o->calls++;
+				k->fresh = true;
+				o->src = o->dst = 0;
+				DMRD_AliasClear(t);
+			}
+		}
+		k->n = 1;
+		k->bad = 0;
+		k->frags = 0;
+		voice_frames(t);
+		return;
+	}
+	// no sync where this slot's next burst was due
+	if (gDmr.inv)
+		turn_over();
+	if (k->bs)
+		cach(k, o);
+	if (k->n == 0) {                                   // A was due: its sync lost in noise; once is stepped over
+		if (++k->missed >= 2u) {
+			call_over(k, o);
+			return;
+		}
+		k->n = 1;
+		k->frags = 0;
+		k->bad = 3;                                   // two bad middles more and the call is over
+		voice_frames(t);
+		return;
+	}
+	unsigned dist, v = qr_decode(field(s->bits, 108, 8) << 8 | field(s->bits, 148, 8), &dist);
+	if (dist <= 2u && (gDmr.cc == 0xFF || (v >> 3) == gDmr.cc || dist == 0u)) {
+		gDmr.emb_ok++;
+		gDmr.cc = (uint8_t)(v >> 3);
+		k->bad = 0;
+		k->missed = 0;
+		k->seen = end;
+		k->ta = gDmr.dev;
+		k->tm = gDmr.mid;
+		if (k->n <= 4u) {
+			for (unsigned i = 0; i < 32u; i++)
+				put(k->emb, (k->n - 1u) * 32u + i, bit(s->bits, 116u + i));
+			k->frags |= (uint8_t)(1u << (k->n - 1u));
+		}
+	} else {
+		gDmr.emb_bad++;
+		if (++k->bad >= 5u) {
+			call_over(k, o);
+			return;
+		}
+	}
+	if (k->n == 4u && k->frags == 0x0Fu)
+		embedded_lc(k, o);
+	voice_frames(t);
+	k->n = (uint8_t)(k->n == 5u ? 0u : k->n + 1u);
+}
+
+// ---- the samples ----
+
+static void take_sync(void)                          // the best match is past its peak: which slot is it
+{
+	uint32_t e = s->b_at;
+	unsigned t;
+
+	for (t = 0; t < 2u; t++) {
+		Track_t *k = &s->tr[t];
+		if (!k->on)
+			continue;
+		int32_t d = (int32_t)((e - k->due + PERIOD * 8u + PERIOD / 2u) % PERIOD) - (int32_t)(PERIOD / 2u);
+		if (d >= -8 && d <= 8)
+			break;
+	}
+	if (t == 2u) {                                     // a slot not followed yet: a free place, or the one least alive
+		if (s->tr[0].on && s->tr[1].on && s->br < 0.9f && e - s->tr[0].seen < 2u * PERIOD && e - s->tr[1].seen < 2u * PERIOD)
+			return;                                     // both slots are well followed: a weak third is a chance likeness
+		t = !s->tr[0].on ? 0u : !s->tr[1].on ? 1u : gDmr.t[0].voice != gDmr.t[1].voice ? (gDmr.t[0].voice ? 1u : 0u) :
+		    (int32_t)(s->tr[0].seen - s->tr[1].seen) < 0 ? 0u : 1u;
+		memset(&s->tr[t], 0, sizeof s->tr[t]);
+		memset(&gDmr.t[t], 0, sizeof gDmr.t[t]);
+		s->tr[t].on = true;
+		gDmr.t[t].on = true;
+		s->tr[t].seen = e;
+	}
+	Track_t *k = &s->tr[t];
+	if (k->pend && s->br <= k->r)
+		return;
+	gDmr.syncs++;
+	k->pend = true;
+	k->at = e;
+	k->r = s->br;
+	k->a = s->ba;
+	k->m = s->bm;
+	k->pat = s->bp;
+	k->bs = s->bp == P_BS;
+	k->voice_sync = s->ba > 0;
+}
+
+static bool near_due(uint32_t now)
+{
+	for (unsigned t = 0; t < 2u; t++) {
+		int32_t d = (int32_t)(now - s->tr[t].due);
+		if (s->tr[t].on && d >= -4 && d <= 4)
+			return true;
+	}
+	return false;
+}
+
+static void look(uint32_t now)                       // is a sync's last symbol at sample now?
+{
+	float v[24], sum = 0, sq = 0;
+
+	for (unsigned i = 0; i < 24u; i++) {
+		v[i] = at(now - (23u - i) * SPS);
+		sum += v[i];
+		sq += v[i] * v[i];
+	}
+	float var = sq - sum * sum / 24.0f, least = near_due(now) ? 0.65f : 0.82f;
+	if (var <= 0)
+		return;
+	for (unsigned p = 0; p < NPAT; p++) {
+		float dot = 0;
+		for (unsigned i = 0; i < 24u; i++)
+			dot += v[i] * (float)s->pat[p][i];
+		float cov = dot - sum * s->psum[p] * (1.0f / 24.0f), full = var * s->pvar[p];
+		if (cov * cov <= least * full)                  // nearly always: no division
+			continue;
+		float r = cov * cov / full;
+		if (r > s->br) {
+			s->br = r;
+			s->b_at = now;
+			s->ba = cov / s->pvar[p];
+			s->bm = (sum - s->ba * s->psum[p]) / 24.0f;
+			s->bp = (uint8_t)p;
+		}
+	}
+}
+
+static void sample(int16_t in)
+{
+	float f = 0;
+	unsigned j;
+
+	s->fir[s->fi] = (float)in;
+	s->fi = (uint8_t)(s->fi + 1u == NTAP ? 0u : s->fi + 1u);
+	j = s->fi;                                          // the oldest
+	for (unsigned i = 0; i < NTAP; i++) {
+		f += s->fir[j] * TAP[i < 13u ? i : NTAP - 1u - i];
+		j = j + 1u == NTAP ? 0u : j + 1u;
+	}
+	f = f > 32767.0f ? 32767.0f : f < -32767.0f ? -32767.0f : f;
+	uint32_t now = s->n++;
+	s->h[now & (HIST - 1u)] = (int16_t)f;
+	if (now < HIST)
+		return;
+	look(now);
+	if (s->br > 0 && now - s->b_at >= 3u) {
+		take_sync();
+		s->br = 0;
+	}
+	for (unsigned t = 0; t < 2u; t++) {
+		Track_t *k = &s->tr[t];
+		if (!k->on)
+			continue;
+		if (k->pend) {
+			if (now - k->at >= TAIL) {
+				k->pend = false;
+				burst(t, k->at, true);
+			}
+		} else if ((int32_t)(now - k->due) >= (int32_t)TAIL) {
+			burst(t, k->due, false);
+		}
+		if (!k->pend && (int32_t)(now - k->seen) > (int32_t)(PERIOD * 7u)) {   // nothing real for 0.4 s: this slot is gone
+			k->on = false;
+			gDmr.t[t].on = false;
+			gDmr.t[t].voice = false;
+		}
+	}
+}
+
+void DMR_Poll(void)
+{
+	if (!s)
+		return;
+	while (s->out != s->in) {
+		if (s->in - s->out > RING) {
+			gDmr.lost += s->in - s->out - RING / 2u;
+			s->out = s->in - RING / 2u;
+			memset(s->tr, 0, sizeof s->tr);
+			gDmr.t[0].on = gDmr.t[0].voice = gDmr.t[1].on = gDmr.t[1].voice = false;
+		}
+		sample(s->ring[s->out++ & (RING - 1u)]);
+	}
+}
+
+#ifdef __clang__
+#pragma clang attribute pop
+#endif
