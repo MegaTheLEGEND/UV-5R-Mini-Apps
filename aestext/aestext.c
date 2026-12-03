@@ -199,7 +199,7 @@ static void chan_enter(void)
 	gVfo.mod = MOD_FM;                        // the packets are FM
 	gVfo.wfm = false;
 	gVfo.ptt_id = 0;
-	gVfo.squelch = c.has_ext && c.squelch && c.squelch <= 9u ? c.squelch : s_own.squelch ? s_own.squelch : 3u;   // never open: it says whether somebody is there
+	gVfo.squelch = s_own.squelch ? s_own.squelch : 3u;   // never open: it says whether somebody is there (the side's own: Channel_t.squelch is not in systems before 1.0.14)
 	RADIO_Apply();
 }
 
