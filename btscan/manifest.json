@@ -1,0 +1,15 @@
+{
+  "name": "BLE SCAN",
+  "title": "BLE scan",
+  "version": "1.1",
+  "category": "Bluetooth",
+  "description": "Bluetooth LE devices around you, strongest first.",
+  "system": "1.0.18",
+  "id": 13,
+  "sources": [
+    "btscan.c",
+    "le_adv.c"
+  ],
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
+  "warning": "Experimental."
+}

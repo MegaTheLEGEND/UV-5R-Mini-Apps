@@ -1,0 +1,12 @@
+{
+  "name": "FIND HUB",
+  "title": "Find Hub tracker",
+  "version": "1.1",
+  "category": "Bluetooth",
+  "description": "A tracker signal that Android phones nearby report. Needs a Python tool on your PC, run every 4 days, and is not in the Google app. Not tried on a radio yet.",
+  "system": "1.0.18",
+  "id": 27,
+  "source": "findhub.c",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
+  "warning": "Experimental."
+}

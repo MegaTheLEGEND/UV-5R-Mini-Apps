@@ -1,0 +1,12 @@
+{
+  "name": "SIGNAL METER",
+  "title": "Signal meter",
+  "version": "1.2",
+  "category": "Tools",
+  "description": "Level, S-units, peak and history for fox hunting, with a tick that speeds up.",
+  "system": "1.0.18",
+  "id": 4,
+  "source": "meter.c",
+  "picture": "meter.png",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+}

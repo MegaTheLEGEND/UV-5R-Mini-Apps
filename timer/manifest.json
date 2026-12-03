@@ -1,0 +1,12 @@
+{
+  "name": "TIMER",
+  "title": "Timer",
+  "version": "1.2",
+  "category": "Tools",
+  "description": "Stopwatch and countdown. The countdown can repeat, handy for the ten-minute ID.",
+  "system": "1.0.18",
+  "id": 23,
+  "source": "timer.c",
+  "picture": "timer.png",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+}
