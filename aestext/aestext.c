@@ -5,8 +5,11 @@
 // what they do not protect against.
 //
 // A server is a key made from a password, with a name that only this radio uses. Each of its channels has keys of its own. All
-// servers are on the selected side's frequency and at one speed, so one receiver hears them all: a packet is tried with every
-// channel's key. Everyone who reads a message answers with the radio's name; 4 asks the others for messages that were missed.
+// servers are on one memory channel and at one speed, so one receiver hears them all: a packet is tried with every
+// channel's key. The memory channel is picked at the first start (the app does not go on before it is) and in SETTINGS; the
+// side's own frequency, VFO or channel, is never used, for listening or for sending: while the app is open the side stands on
+// the picked channel, with its transmit frequency, tones and width (always FM), and gets its own back after. Nothing is sent
+// while somebody else is on the channel: it is listened to first, and a message waits. Everyone who reads a message answers with the radio's name; 4 asks the others for messages that were missed.
 // The servers (names and keys, never passwords) are kept in the external flash; the messages only while the app is open.
 #include "app/userapp.h"
 #include "app/monitor.h"
@@ -15,6 +18,7 @@
 #include "driver/extflash.h"
 #include "radio/txt.h"
 #include "store/calib.h"
+#include "store/channels.h"
 #include "store/name.h"
 #include "radio/txt.c"
 #include "radio/txtaes.c"
@@ -29,6 +33,8 @@
 #define SHOWN    4                    // two rows each
 #define SEEN     16
 #define ASK      ((int)TXA_BODY / 2)  // messages one says it has
+#define BUSY_RAW 120u                 // RSSI, -100 dBm: somebody is there
+#define LISTEN_MS 300u                // the channel is quiet this long before a transmission
 
 typedef struct { uint8_t state, from, id, srv, ch; bool fresh; char text[FULL + 1]; } Msg_t;
 enum { M_IN, M_SENDING, M_DELIVERED, M_FAILED };
@@ -45,7 +51,7 @@ typedef struct {                      // in the scratch RAM
 _Static_assert(sizeof(Work_t) <= SCRATCH_LEN, "too much RAM");
 _Static_assert(FULL <= (int)(TXA_PARTS * TXA_CHARS), "a message fits its parts");
 
-enum { V_BROKEN, V_WARN, V_SERVERS, V_CHANS, V_CHAT, V_READ, V_WRITE, V_SET, V_PASS, V_SNAME, V_NAME, V_LEAVE };
+enum { V_BROKEN, V_WARN, V_SERVERS, V_CHANS, V_CHAT, V_READ, V_WRITE, V_SET, V_PASS, V_SNAME, V_NAME, V_LEAVE, V_PICK };
 
 // slow to fast. REG_72 is baud * 10.32444; bits 3-1 of REG_58 the receive filter (0 for 1200 baud, 3 for 2400)
 static const struct { uint16_t baud, r72, r58; } SPEED[] = {
@@ -53,7 +59,7 @@ static const struct { uint16_t baud, r72, r58; } SPEED[] = {
 };
 #define SPEEDS ((uint8_t)(sizeof SPEED / sizeof SPEED[0]))
 static const uint16_t LEAD[] = { 500, 1000, 2000, 0 };
-enum { S_SPEED, S_POWER, S_LEAD, S_NAME, SETS };
+enum { S_SPEED, S_POWER, S_LEAD, S_CHAN, S_NAME, SETS };
 
 static Work_t     *W;
 static TextEntry_t s_te;
@@ -67,11 +73,19 @@ static uint16_t    s_rx[16], s_rx_ms;
 static uint8_t     s_rx_n;
 static bool        s_rx_on;
 static int16_t     s_offset, s_learned;
+// the memory channel everything is on
+static uint16_t    s_cnum;
+static uint32_t    s_cfreq;          // its receive frequency in 10 Hz units; only good when s_cset
+static bool        s_cset;           // false until one is picked: nothing is heard or sent before
+static Vfo_t       s_own;            // the side's own settings while it stands on the channel
+static bool        s_onch;
+static int         s_pick;           // the one on the picking screen, -1: none in the radio's bands
+static uint32_t    s_pick_f;
 static uint16_t    s_syncs, s_good, s_bad, s_air_ms, s_lead_ms;
 // sending
 static uint8_t     s_me, s_id, s_tries, s_parts;
 static uint32_t    s_near;           // when somebody was heard, who has the app open
-static bool        s_waiting;
+static bool        s_waiting, s_call;       // s_call: the others' radios are still to be called for the one on its way
 static uint16_t    s_wait_ms, s_busy_ms;
 // who answered the last one sent
 static uint8_t     s_heard, s_heard_by[6], s_heard_srv, s_heard_ch;
@@ -116,6 +130,86 @@ static bool same(const uint8_t *a, const uint8_t *b, unsigned n)
 	while (n--)
 		d |= (uint8_t)(a[n] ^ b[n]);
 	return !d;
+}
+
+// ------------------------------------------------------------------ the memory channel
+static bool chan_ok(uint16_t n, uint32_t *f)  // a memory channel that is there, in the radio's VHF or UHF
+{
+	Channel_t c;
+
+	if (n >= CHANNEL_COUNT || !CHANNEL_Load(n, &c))
+		return false;
+	if (!((c.rx >= 13600000u && c.rx <= 17400000u) || (c.rx >= 40000000u && c.rx <= 48000000u)))
+		return false;
+	*f = c.rx;
+	return true;
+}
+
+static void pick_step(int dir)                // the next memory channel in those bands, up or down; stays if there is none
+{
+	uint32_t f;
+	int n = s_pick;
+
+	if (n < 0)
+		dir = 1;
+	for (unsigned k = 0; k < CHANNEL_COUNT; k++) {
+		n = CHANNEL_Next(n, dir);
+		if (n < 0)
+			return;
+		if (chan_ok((uint16_t)n, &f)) {
+			s_pick = n;
+			s_pick_f = f;
+			return;
+		}
+	}
+}
+
+static void pick_start(void)                  // on the chosen one, or on the first there is
+{
+	s_pick = -1;
+	s_pick_f = 0;
+	if (s_cset && chan_ok(s_cnum, &s_pick_f))
+		s_pick = s_cnum;
+	else
+		pick_step(1);
+}
+
+// The side stands on the picked channel while the app has it, so that every check, the band's switches and the frequency of a
+// transmission are the channel's own. Nothing of it is saved to the side.
+static void chan_enter(void)
+{
+	Channel_t c;
+
+	if (!CHANNEL_Load(s_cnum, &c))
+		return;
+	if (!s_onch) {
+		APP_OwnSide();
+		s_own = gVfo;
+		APP_HoldSaves(true);
+		s_onch = true;
+	}
+	gVfo.freq = c.rx;
+	gVfo.tx_freq = c.tx;
+	gVfo.rx_only = c.tx == 0;
+	gVfo.rx_tone = c.rx_tone;
+	gVfo.tx_tone = c.tx_tone;
+	gVfo.narrow = c.narrow;
+	gVfo.mod = MOD_FM;                        // the packets are FM
+	gVfo.wfm = false;
+	gVfo.ptt_id = 0;
+	gVfo.squelch = c.has_ext && c.squelch && c.squelch <= 9u ? c.squelch : s_own.squelch ? s_own.squelch : 3u;   // never open: it says whether somebody is there
+	RADIO_Apply();
+}
+
+static void chan_leave(void)
+{
+	if (!s_onch)
+		return;
+	s_own.volume = gVfo.volume;
+	gVfo = s_own;
+	s_onch = false;
+	RADIO_Apply();
+	APP_HoldSaves(false);
 }
 
 // ------------------------------------------------------------------ the servers
@@ -164,6 +258,10 @@ static void servers_load(void)
 	if (gAppsFlashOk && rec_read(AT_SET, 0xA6, r) && r[1] < SPEEDS && r[2] < 4) {
 		s_speed = r[1];
 		s_lead = r[2];
+		if (r[5] == 1u && chan_ok((uint16_t)(r[3] | r[4] << 8), &s_cfreq)) {   // gone or changed since: picked again
+			s_cnum = (uint16_t)(r[3] | r[4] << 8);
+			s_cset = true;
+		}
 	}
 	memset(r, 0, sizeof r);
 }
@@ -190,6 +288,9 @@ static void settings_keep(void)               // the power is not kept: it start
 	r[0] = 0xA6;
 	r[1] = s_speed;
 	r[2] = s_lead;
+	r[3] = (uint8_t)s_cnum;
+	r[4] = (uint8_t)(s_cnum >> 8);
+	r[5] = s_cset ? 1u : 0u;
 	(void)rec_write(AT_SET, r);
 }
 
@@ -226,8 +327,7 @@ static int servers(void)
 #define WORD_MS    700u                       // no word this long: the packet is over
 #define REPLY_MS   250u
 #define QUIET_MS   150u
-#define BUSY_MAX   5000u
-#define BUSY_RAW   120u                       // RSSI, -100 dBm
+#define GIVE_UP    30000u                     // a message waits this long for a clear channel
 #define TRIES      8u
 #define OFF_0      (-550)                     // two Minis hear each other with the receiver that far off
 #define OFF_MAX    1200
@@ -257,7 +357,11 @@ static void rx_restart(void)
 
 static void rx_arm(void)
 {
-	uint32_t f = gVfo.freq + (uint32_t)(s_offset / 10);
+	uint32_t f;
+
+	if (!s_cset)                              // no channel picked: the receiver is left alone
+		return;
+	f = s_cfreq + (uint32_t)(s_offset / 10);
 
 	if (BK4819_ReadRegister(BK4819_REG_38) != (f & 0xFFFFu) || BK4819_ReadRegister(BK4819_REG_39) != f >> 16) {
 		BK4819_WriteRegister(BK4819_REG_38, (uint16_t)f);
@@ -298,13 +402,49 @@ static bool tx_wait(void)
 	return false;
 }
 
+// somebody on the channel: the signal's strength, or the chip's own squelch
+static bool carrier(void)
+{
+	return BK4819_GetRSSI() >= BUSY_RAW || (BK4819_ReadRegister(BK4819_REG_0C) & 2u);
+}
+
+static bool channel_clear(void)               // quiet all the while we listen
+{
+	for (unsigned t = 0; t < LISTEN_MS; t += 10u) {
+		if (carrier())
+			return false;
+		SYSTEM_WatchdogClear();
+		SYSTEM_DelayMs(10);
+	}
+	return true;
+}
+
+static const char BUSY[] = "CHANNEL BUSY";
+
+static const char *chan_tx(void)              // 0: on the air, on the channel; else why not (BUSY: later)
+{
+	const char *why;
+
+	if (!s_onch)
+		return "NO CHANNEL PICKED";
+	why = RADIO_TxRefusal();
+	if (why)
+		return why;
+	if (!channel_clear())
+		return BUSY;
+	if (!RADIO_StartTx()) {                   // every transmit check applies
+		why = RADIO_TxRefusal();
+		return why ? why : "TX REFUSED";
+	}
+	return 0;
+}
+
 // packets one after the other in one transmission; 0: sent, or why not
 static const char *transmit(const uint8_t *p, unsigned n)
 {
 	uint16_t tone, r40, r2b;
 	uint8_t power;
 	const char *why = 0;
-	bool ok;
 
 	modem_off();
 	APP_OwnSide();
@@ -312,13 +452,12 @@ static const char *transmit(const uint8_t *p, unsigned n)
 	power = gVfo.power;
 	gVfo.tx_tone = 0;
 	gVfo.power = s_high ? POWER_HIGH : POWER_LOW;
-	ok = RADIO_StartTx();                     // every transmit check applies
+	why = chan_tx();                          // every transmit check applies, on the channel
 	gVfo.tx_tone = tone;
 	gVfo.power = power;
-	if (!ok) {
-		why = RADIO_TxRefusal();
+	if (why) {
 		rx_arm();
-		return why ? why : "TX REFUSED";
+		return why;
 	}
 	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   // the microphone off
 	r40 = BK4819_ReadRegister(0x40);
@@ -394,9 +533,10 @@ static bool rx_poll(void)                     // a packet is in s_rx
 }
 
 // ------------------------------------------------------------------ the messages
-#define SPREAD   (rnd() % 700u)               // several may answer: not all at once, and only when it is quiet
-#define OLD      (4u * (s_lead_ms + s_air_ms + 300u))
-#define WAIT     (900u + REPLY_MS + s_lead_ms + s_air_ms)
+#define SPREAD   (rnd() % 1500u)              // several may answer: not all at once, and only when it is quiet
+#define BACKOFF  (QUIET_MS + SPREAD)          // found somebody there: a new random wait, so that those waiting don't start together
+#define OLD      (10u * (s_lead_ms + s_air_ms + 300u))  // time for some six answers, one after the other
+#define WAIT     (1700u + LISTEN_MS + REPLY_MS + s_lead_ms + s_air_ms)
 
 static bool here(const Msg_t *m) { return m->srv == s_srv && m->ch == s_ch; }
 static bool reading(void) { return s_view == V_CHAT || s_view == V_READ || s_view == V_WRITE; }
@@ -530,44 +670,28 @@ static void split(TxtPkt_t *k, const char *text, int srv, int ch)
 	}
 }
 
-static void send_now(void)                    // the parts, or the parts again
-{
-	const char *why;
-	int off = s_learned + STEP[s_tries % TRIES];
-
-	s_offset = (int16_t)(off > OFF_MAX ? OFF_MAX : off < -OFF_MAX ? -OFF_MAX : off);
-	Print(9, "SENDING...", COLOR_TX);
-	why = transmit(W->pkt[0], s_parts);
-	if (why) {
-		settle(M_FAILED);
-		say(why);
-		return;
-	}
-	s_tries++;
-	s_busy_ms = 0;
-	s_wait_ms = (uint16_t)(WAIT + (rnd() & 0x1FFu) * 4u / 5u);
-}
-
 // The radios that don't have the app open: a DTMF code, in a transmission of its own with the channel's tone, opens it on their
 // main screen (app.c app_code): D, three digits made of the app's name, D. Not if somebody was heard in the last minute.
 #define X(h, c) (((h) * 31u + (c)) & 0xFFFFu)
 #define CODE    (X(X(X(X(X(X(X(X(0u, 'A'), 'E'), 'S'), ' '), 'T'), 'E'), 'X'), 'T') % 1000u)
-static void call(void)
+static const char *call(void)                 // 0: called, or no need; else why not
 {
 	static const uint8_t C[5] = { 13, CODE / 100u, CODE / 10u % 10u, CODE % 10u, 13 };
 	uint8_t power = gVfo.power;
-	bool ok;
+	const char *why;
 
 	if (s_near && gAppsUptimeMs - s_near < 60000u)
-		return;
+		return 0;
 	Print(9, "CALLING...", COLOR_TX);
 	modem_off();
 	APP_OwnSide();
 	gVfo.power = s_high ? POWER_HIGH : POWER_LOW;
-	ok = RADIO_StartTx();                     // every transmit check applies; refused: transmit says why
+	why = chan_tx();
 	gVfo.power = power;
-	if (!ok)
-		return;
+	if (why) {
+		rx_arm();
+		return why;
+	}
 	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   // the microphone off
 	for (unsigned i = 0; i < 20u; i++) {      // half a second first, for their squelch
 		SYSTEM_WatchdogClear();
@@ -580,6 +704,36 @@ static void call(void)
 	RADIO_TxToneOff();
 	RADIO_EndTx();
 	SYSTEM_DelayMs(300);                      // for the app to open
+	return 0;
+}
+
+static void send_now(void)                    // the parts, or the parts again
+{
+	const char *why = 0;
+	int off = s_learned + STEP[s_tries % TRIES];
+
+	if (s_call) {
+		why = call();
+		s_call = why != 0;
+	}
+	if (!why) {
+		s_offset = (int16_t)(off > OFF_MAX ? OFF_MAX : off < -OFF_MAX ? -OFF_MAX : off);
+		Print(9, "SENDING...", COLOR_TX);
+		why = transmit(W->pkt[0], s_parts);
+	}
+	if (why == BUSY) {                        // it waits: not one of its tries
+		say(why);
+		s_wait_ms = (uint16_t)BACKOFF;
+		return;
+	}
+	if (why) {
+		settle(M_FAILED);
+		say(why);
+		return;
+	}
+	s_tries++;
+	s_busy_ms = 0;
+	s_wait_ms = (uint16_t)(WAIT + (rnd() & 0x1FFu) * 4u / 5u);
 }
 
 static void send(void)
@@ -604,7 +758,8 @@ static void send(void)
 	add(M_SENDING, s_me, s_id, s_srv, s_ch, full);
 	s_waiting = true;
 	s_tries = 0;
-	call();
+	s_busy_ms = 0;
+	s_call = true;
 	send_now();
 }
 
@@ -657,7 +812,10 @@ static void pass_on(void)                     // one, the oldest first
 			k.id = id;
 			k.relay = true;
 			split(&k, m->text, m->srv, m->ch);
-			(void)transmit(W->pkt[0], s_parts);
+			if (transmit(W->pkt[0], s_parts) == BUSY) {
+				s_want_ms = (uint16_t)BACKOFF;
+				return;                       // later
+			}
 			break;
 		}
 	}
@@ -683,7 +841,8 @@ static void sync(void)                        // asks the others of the channel 
 		k.text[2 * i + 1] = (char)m->id;
 	}
 	seal(&k, s_srv, s_ch, W->pkt[0]);
-	say(transmit(W->pkt[0], 1) ? "TX REFUSED" : "ASKED");
+	const char *why = transmit(W->pkt[0], 1);
+	say(why ? why : "ASKED");
 }
 
 static void answered(const TxtPkt_t *k)
@@ -788,15 +947,23 @@ static void reply(void)
 	Put(k.text, gRadioName);
 	// W->pkt holds the message on its way: the answer is made in the receive buffer, which is free now
 	seal(&k, s_re_srv, s_re_ch, (uint8_t *)s_rx);
-	(void)transmit((const uint8_t *)s_rx, 1);
+	if (transmit((const uint8_t *)s_rx, 1) == BUSY)
+		s_re_ms = (uint16_t)BACKOFF;                  // later, while it is not too old
 }
-
-static bool busy_air(void) { return BK4819_GetRSSI() >= BUSY_RAW; }
 
 static void run(void)
 {
+	if (!s_cset)                              // nothing before the channel is picked
+		return;
 	if (rx_poll())
 		packet();
+	if (s_waiting && carrier()) {
+		s_busy_ms = (uint16_t)(s_busy_ms + APP_TICK_MS);
+		if (s_busy_ms >= GIVE_UP) {
+			settle(M_FAILED);
+			say(BUSY);
+		}
+	}
 	if (s_say && gAppsUptimeMs - s_say_at > 2500u) {
 		s_say = 0;
 		s_dirty = true;
@@ -807,8 +974,8 @@ static void run(void)
 		s_re_old = (uint16_t)(s_re_old + APP_TICK_MS);
 		if (s_re_ms > APP_TICK_MS)
 			s_re_ms = (uint16_t)(s_re_ms - APP_TICK_MS);
-		else if (busy_air() && s_re_old < OLD)
-			s_re_ms = (uint16_t)(QUIET_MS + SPREAD);
+		else if (carrier() && s_re_old < OLD)
+			s_re_ms = (uint16_t)BACKOFF;
 		else {
 			s_re_ms = 0;
 			if (s_re_old < OLD)
@@ -820,8 +987,8 @@ static void run(void)
 		if (s_wants) {
 			if (s_want_ms > APP_TICK_MS)
 				s_want_ms = (uint16_t)(s_want_ms - APP_TICK_MS);
-			else if (busy_air())
-				s_want_ms = (uint16_t)(QUIET_MS + rnd() % 500u);
+			else if (carrier())
+				s_want_ms = (uint16_t)BACKOFF;
 			else
 				pass_on();
 		}
@@ -834,8 +1001,8 @@ static void run(void)
 	else if (s_tries >= TRIES) {
 		settle(M_FAILED);
 		say("NO ANSWER");
-	} else if (busy_air() && s_busy_ms < BUSY_MAX)
-		s_busy_ms = (uint16_t)(s_busy_ms + APP_TICK_MS);
+	} else if (carrier())
+		s_wait_ms = (uint16_t)BACKOFF;        // not the moment it clears: everyone waiting would
 	else
 		send_now();
 }
@@ -961,7 +1128,10 @@ static void set_next(void)
 		s_high = !s_high;
 	else if (s_set == S_LEAD)
 		s_lead = (s_lead + 1u) & 3u;
-	else {
+	else if (s_set == S_CHAN) {
+		pick_start();
+		go(V_PICK);
+	} else {
 		Put(W->edit, gRadioName);
 		type(V_NAME, W->edit, NAME_LEN, TEXT_NAME);
 	}
@@ -969,6 +1139,35 @@ static void set_next(void)
 }
 
 static int wrap(int v, int by, int n) { return (v + n + by) % n; }
+
+static void begin_run(void)                   // the channel is there: listening, and the servers
+{
+	chan_enter();
+	rx_arm();
+	go(V_SERVERS);
+	if (!servers())
+		ask_password();
+}
+
+static void pick_keep(void)                   // MENU on the picking screen
+{
+	bool first = !s_cset;
+
+	s_cnum = (uint16_t)s_pick;
+	s_cfreq = s_pick_f;
+	s_cset = true;
+	settings_keep();
+	if (first)
+		begin_run();
+	else {
+		s_offset = s_learned = OFF_0;
+		s_re_ms = 0;                          // nothing meant for the old channel goes out on the new one
+		s_wants = 0;
+		chan_enter();
+		go(V_SET);
+		rx_arm();
+	}
+}
 
 static void typed(TextResult_t r)             // a field is done
 {
@@ -1011,6 +1210,18 @@ static AppsResult_t key(KEY_Code_t k)
 			typed(r);
 		return APPS_STAY;
 	}
+	if (s_view == V_PICK) {
+		if (by)                               // UP the one before, DOWN the next
+			pick_step(by);
+		else if (menu && s_pick >= 0)
+			pick_keep();
+		else if (back) {
+			if (!s_cset)                      // the first time there is no way past it
+				return APPS_EXIT;
+			go(V_SET);                        // changing it: the old one stays
+		}
+		return APPS_STAY;
+	}
 	if (s_view <= V_WARN) {
 		if (back)
 			return APPS_EXIT;
@@ -1021,10 +1232,12 @@ static AppsResult_t key(KEY_Code_t k)
 			s_me = (uint8_t)(1u + rnd() % 255u);
 			s_id = (uint8_t)rnd();
 			s_offset = s_learned = OFF_0;
-			rx_arm();
-			go(V_SERVERS);
-			if (!servers())
-				ask_password();
+			if (s_cset)
+				begin_run();
+			else {                            // first use: a channel from the memory, before anything else
+				pick_start();
+				go(V_PICK);
+			}
 		}
 		return APPS_STAY;
 	}
@@ -1244,15 +1457,47 @@ static void set_row(uint8_t r, const char *name, const char *value)
 	Print(1 + r, b, r == s_set ? COLOR_ACCENT : COLOR_TEXT);
 }
 
+static void draw_pick(void)
+{
+	char b[24];
+
+	Print(0, "PICK THE CHANNEL", COLOR_INFO);
+	Print(1, "ALL TEXT USES IT", COLOR_TEXT);
+	Print(2, "NEVER THE VFO", COLOR_TEXT);
+	if (s_pick >= 0) {
+		PutInt(Put(b, "MEMORY "), s_pick);
+		Print(4, b, COLOR_ACCENT);
+		APPS_FormatMhz(b, s_pick_f);
+		Print(5, b, COLOR_ACCENT);
+	} else {
+		Print(4, "NO MEMORY CHANNEL IN", COLOR_WARN);
+		Print(5, "VHF OR UHF", COLOR_WARN);
+	}
+	Channel_t c;
+	if (s_pick >= 0 && CHANNEL_Load((uint16_t)s_pick, &c)) {
+		if (!c.tx)
+			Print(6, "RECEIVE ONLY: NO TX", COLOR_WARN);
+		else if (c.tx != c.rx) {
+			APPS_FormatMhz(Put(b, "TX "), c.tx);
+			Print(6, b, COLOR_ACCENT);
+		}
+	}
+	Print(8, s_cset ? "EXIT: KEEP THE OLD" : "EXIT LEAVES THE APP", COLOR_DIM);
+	bottom("UP DN PICK  MENU OK");
+}
+
 static void draw_set(void)
 {
-	char b[16];
+	char b[16], v[24], *o;
 
 	Put(PutInt(b, SPEED[s_speed].baud), " BAUD");
 	set_row(S_SPEED, "SPEED ", b);
 	set_row(S_POWER, "POWER ", s_high ? "HIGH" : "LOW");
 	Put(PutInt(b, LEAD[s_lead]), " MS");
 	set_row(S_LEAD, "CARRIER ", b);
+	o = Put(PutInt(v, s_cnum), " ");
+	APPS_FormatMhz(o, s_cfreq);
+	set_row(S_CHAN, "CH ", v);
 	set_row(S_NAME, "NAME ", gRadioName);
 	Print(7, s_high ? "DUMMY LOAD ONLY" : "", COLOR_TX);
 	bottom("MENU CHANGE");
@@ -1273,7 +1518,7 @@ static void draw(void)
 {
 	char t[24], f[12];
 
-	APPS_FormatMhz(f, gVfo.freq);
+	APPS_FormatMhz(f, s_cfreq);
 	if (s_view == V_CHANS || s_view == V_CHAT || s_view == V_READ || s_view == V_WRITE || s_view == V_LEAVE) {
 		char *o = Put(t, W->srv[s_srv].name);
 		if (s_view != V_CHANS && s_view != V_LEAVE)
@@ -1297,6 +1542,7 @@ static void draw(void)
 	case V_CHANS:   draw_chans(); break;
 	case V_CHAT:    draw_chat(); break;
 	case V_SET:     draw_set(); break;
+	case V_PICK:    draw_pick(); break;
 	case V_LEAVE:
 		Print(1, "LEAVE THIS SERVER?", COLOR_WARN);
 		Print(3, "ITS KEY IS WIPED", COLOR_TEXT);
@@ -1319,6 +1565,7 @@ static AppsResult_t tick(bool full)
 	if (s_view > V_WARN) {
 		if (AES_Failed()) {
 			modem_off();
+			chan_leave();
 			TEXT_End();
 			go(V_BROKEN);
 		} else
@@ -1338,6 +1585,10 @@ static void enter(void)
 	W = (Work_t *)(void *)SCRATCH_Get(&len);
 	memset(W, 0, sizeof *W);
 	s_speed = 2;
+	s_cset = false;
+	s_onch = s_call = false;
+	s_cfreq = 0;
+	s_pick = -1;
 	go(AES_Test() ? V_WARN : V_BROKEN);
 }
 
@@ -1348,6 +1599,7 @@ static void leave(void)
 		modem_off();
 		RADIO_Apply();
 	}
+	chan_leave();
 	if (W)                                    // the keys too
 		memset(W, 0, sizeof *W);
 }
