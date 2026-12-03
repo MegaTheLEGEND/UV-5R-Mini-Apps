@@ -174,6 +174,8 @@ static void pick_start(void)                  // on the chosen one, or on the fi
 		pick_step(1);
 }
 
+#define SILENT 2541u                          // squelch only on CTCSS 254.1 Hz: it stays shut, the modem listens all the same
+
 // The side stands on the picked channel while the app has it, so that every check, the band's switches and the frequency of a
 // transmission are the channel's own. Nothing of it is saved to the side.
 static void chan_enter(void)
@@ -191,7 +193,7 @@ static void chan_enter(void)
 	gVfo.freq = c.rx;
 	gVfo.tx_freq = c.tx;
 	gVfo.rx_only = c.tx == 0;
-	gVfo.rx_tone = c.rx_tone;
+	gVfo.rx_tone = SILENT;                    // the speaker stays off: the packets carry no tone
 	gVfo.tx_tone = c.tx_tone;
 	gVfo.narrow = c.narrow;
 	gVfo.mod = MOD_FM;                        // the packets are FM
@@ -498,7 +500,7 @@ static bool rx_poll(void)                     // a packet is in s_rx
 {
 	uint16_t f;
 
-	if (RADIO_State() != RADIO_RX)
+	if (RADIO_State() == RADIO_TX)            // a packet comes with a signal: an open squelch (the monitor key) too
 		return false;
 	if (!rx_armed()) {
 		rx_arm();
@@ -968,7 +970,7 @@ static void run(void)
 		s_say = 0;
 		s_dirty = true;
 	}
-	if (RADIO_State() != RADIO_RX || s_rx_on)
+	if (RADIO_State() == RADIO_TX || s_rx_on)
 		return;
 	if (s_re_ms) {
 		s_re_old = (uint16_t)(s_re_old + APP_TICK_MS);

@@ -1,12 +1,12 @@
 {
   "name": "AES TEXT",
   "title": "AES text",
-  "version": "2.2",
+  "version": "2.3",
   "category": "Digital",
   "description": "Encrypted text in servers and channels, with the AES hardware in the radio's processor. A password makes a server with ten channels; the radio follows every server it joined. Not tried on a radio.",
   "source": "aestext.c",
   "picture": "aestext.png",
   "needs": "APP_Background",
-  "news": "One memory channel, picked at the first start; the side's own frequency is never used. Nothing is sent while the channel is busy.",
+  "news": "Fixed: a packet was not read while its signal held the squelch open. The speaker now stays off while the app listens.",
   "warning": "Research mode only. Do not use it without a dummy load."
 }
