@@ -1,0 +1,12 @@
+{
+  "name": "SNAKE",
+  "title": "Snake",
+  "version": "1.2",
+  "category": "Games",
+  "description": "Eat, grow, don't bite yourself.",
+  "system": "1.0.18",
+  "id": 12,
+  "source": "snake.c",
+  "picture": "snake.png",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+}

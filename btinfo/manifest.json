@@ -1,0 +1,12 @@
+{
+  "name": "BT INFO",
+  "title": "BT info",
+  "version": "1.2",
+  "category": "Bluetooth",
+  "description": "The radio's Bluetooth address and what the chip can do.",
+  "system": "1.0.18",
+  "id": 17,
+  "source": "btinfo.c",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
+  "warning": "Experimental."
+}

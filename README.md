@@ -22,6 +22,10 @@ the radio's external flash and leave the main flash alone.
 | [REFLEX](reflex) | how fast are you | Games |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
+| [APRS](aprs) | positions, stations heard and messages | Digital |
+| [BLE SCAN](btscan), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
+| [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
+| [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
 | [TRUNK](trunk) | an experiment: the calls of a P25 trunked system, read from its control channel; no voice, receive only | Listen |
 
 Most of these have only been tried on a PC and in an emulator. What was tried on a radio is in the firmware's
@@ -58,6 +62,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `sources` | instead of `source` for several files: a list, the one with `USER_APP` first (`"sources": ["big.cpp", "part.cpp", "part.hpp"]`) |
 | `news` | what this version brought, in a few words (optional) |
 | `needs` | a system function that an older system may not have (optional) |
+| `system` | the oldest system it installs on, "1.0.18" for example (optional). The site builds it only for that system and newer |
 | `warning` | a warning on the card (optional) |
 | `quiet` | `true`: its keys leave dual watch alone, for games (optional) |
 | `id` | only for the apps that were part of the firmware once |

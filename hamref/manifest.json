@@ -1,0 +1,12 @@
+{
+  "name": "HAM REF",
+  "title": "Ham reference",
+  "version": "1.1",
+  "category": "Tools",
+  "description": "Phonetic alphabet, Q codes, RST and Morse to look up.",
+  "system": "1.0.18",
+  "id": 24,
+  "source": "hamref.c",
+  "picture": "hamref.png",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+}

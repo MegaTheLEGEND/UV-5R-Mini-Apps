@@ -1,0 +1,12 @@
+{
+  "name": "BT SERIAL",
+  "title": "BT serial",
+  "version": "1.2",
+  "category": "Bluetooth",
+  "description": "A terminal over Bluetooth. Remote control and updates over Bluetooth need this one.",
+  "system": "1.0.18",
+  "id": 15,
+  "source": "btserial.c",
+  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
+  "warning": "Experimental."
+}
