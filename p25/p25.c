@@ -1,4 +1,4 @@
-// RX-P25: P25 Phase 1 from the receive-audio wire. The BK4819's demodulated audio goes by a wire to the processor's pin 34 (PC6); the
+// P25: P25 Phase 1 from the receive-audio wire. The BK4819's demodulated audio goes by a wire to the processor's pin 34 (PC6); the
 // system reads it 24 000 times a second in an interrupt (WIRE_Start); c4fm.c finds the frames, tsbk.c reads the control channel.
 //
 // On the radio:  MENU listens on the side's frequency (again: stops)     1 scans the sites in systems.h, or what the sweep found
@@ -688,6 +688,11 @@ static AppsResult_t key(KEY_Code_t k)
 	}
 	if (!s_rx)
 		return APPS_STAY;
+	if ((k == KEY_UP || k == KEY_DOWN) && (s_mode == 0u || s_mode == 4u)) {   // tune: the next channel or step; listening goes on there
+		APP_Step(k == KEY_UP ? 1 : -1);
+		P25_Reset();
+		return APPS_STAY;
+	}
 	if (k == KEY_ACT_MENU) {
 		s_mode = s_mode == 4u ? 0u : 4u;
 		if (!s_mode)
@@ -762,7 +767,7 @@ static AppsResult_t tick(bool full)
 	char b[40], *o = b;
 
 	if (full) {
-		Clear("RX-P25", "RX ONLY");
+		Clear("P25", "RX ONLY");
 		s_row = 0;
 	}
 	if (s_row >= 10u) {
@@ -825,5 +830,5 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("RX-P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\n1     SCAN FOUND/SITES\n2     SWEEP 5 MHZ UP\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE\nNEEDS THE RX WIRE");
+USER_APP_RX("P25", enter, key, tick, leave,
+            "MENU  LISTEN HERE\nUP DN TUNE\n1     SCAN FOUND/SITES\n2     SWEEP 5 MHZ UP\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE\nNEEDS THE RX WIRE");

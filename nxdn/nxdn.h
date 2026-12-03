@@ -1,5 +1,5 @@
 // NXDN48 (4-level FSK, 2400 symbols a second; NXDN96 at 4800) from 24 000 demodulated samples a second. The layout facts come
-// from MMDVMHost (GPL), written anew; the voice is AMBE+2 (avoice.c). See nxdn.c.
+// from MMDVMHost (GPL), written anew; the voice is AMBE+2 (avoice.c). See nxdnrx.c.
 #ifndef NXDN_H
 #define NXDN_H
 #include <stdbool.h>

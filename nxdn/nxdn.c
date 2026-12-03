@@ -1,7 +1,8 @@
-// NXDN48: NXDN at 2400 symbols a second, read from the receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start) and
+// NXDN: NXDN48 (2400 symbols a second) and NXDN96 (4800), read from the receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start) and
 // decoded here; the voice (AMBE+2, by mbelib, ISC: MBELIB-COPYRIGHT) on the speaker. The frame layout is from MMDVMHost's and
 // DSD-FME's descriptions (both GPL; nothing of their code is here). Receive only; encrypted calls are not decoded.
-// On the radio: MENU listens 10 s on the side's frequency and shows what it heard; * turns the levels upside down.
+// On the radio: MENU listens on the side's frequency until MENU again, the counts live on the screen; UP / DOWN tune (the
+// next channel or step, as on the main screen); * turns the levels upside down.
 // From the PC (radiomon `!app ...`; the radio does nothing else meanwhile):
 //   f F       listen on F (10 Hz units), squelch open, receive filters off      x   stop
 //   l SEC     decode that long (up to 40)                                        s   the totals
@@ -16,9 +17,9 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "1.3"
-#define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
-#define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
+#define APP_VERSION "1.4"
+#define APP_MODES "NXDN48,NXDN96"                        // MODULATION offers both (system 1.0.16): gAppModeIdx says which
+#define APP_NEEDS "gAppModeIdx"                          // (and APP_ModeSay, who talks, from 1.0.12)
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "bsp/ac695n.h"
@@ -557,6 +558,8 @@ static void totals(void)
 	MON_Line(b);
 }
 
+static void live(bool on);
+
 static bool command(const char *s0)
 {
 	char b[80], *o;
@@ -564,6 +567,8 @@ static bool command(const char *s0)
 
 	if (!s_rx || !s_vf || !s_cm)
 		return false;
+	if (*s0 == 'f' || *s0 == 'x' || *s0 == 'l' || *s0 == 'k' || *s0 == 't' || *s0 == 'n' || *s0 == 'w')
+		live(false);                                     // these tune or take the wire themselves
 	switch (*s0) {
 	case 'c': {
 		static const char H[] = "0123456789ABCDEF";
@@ -755,8 +760,8 @@ static void vm_regs(void)                                // the receive filters 
 
 	if ((r & 0x0700u) != 0x0700u)
 		BK4819_WriteRegister(0x2B, (uint16_t)(r | 0x0700u));
-	if (BK4819_ReadRegister(0x43) != 0x4048u)
-		BK4819_WriteRegister(0x43, 0x4048);
+	if (BK4819_ReadRegister(0x43) != (gNxdn96 ? 0x3028u : 0x4048u))
+		BK4819_WriteRegister(0x43, gNxdn96 ? 0x3028 : 0x4048);
 	r = BK4819_ReadRegister(0x48);
 	if (r & 0xFu)
 		BK4819_WriteRegister(0x48, (uint16_t)(r & ~0xFu));
@@ -819,6 +824,7 @@ static void vm_tick(bool run)
 
 static void vm_start(void)
 {
+	gNxdn96 = gAppModeIdx == 1u;                         // NXDN96, the second of APP_MODES
 	s_rx = malloc(NXDN_ROOM);
 	s_vroom = malloc(AVOICE_ROOM);
 	s_vq = malloc(VQ * 9u);
@@ -868,6 +874,8 @@ static void enter(void)
 	gMonApp = command;
 }
 
+static void live(bool on);
+
 static void leave(void)
 {
 	if (s_vmode) {
@@ -875,6 +883,7 @@ static void leave(void)
 			vm_end();
 		return;
 	}
+	live(false);
 	gMonApp = 0;
 	quiet();
 	NXDN_Reset(0);
@@ -899,8 +908,33 @@ static void leave(void)
 	APP_HoldSaves(false);
 }
 
+static void live(bool on)                               // MENU: listening on the side's frequency, decoded between the screen's turns
+{
+	if (s_run) {
+		WIRE_Stop();
+		quiet();
+		sound_end();
+		s_run = false;
+	}
+	if (!on || !s_rx || !s_vf)
+		return;
+	listen(gVfo.freq);
+	NXDN_Reset(s_rx);
+	s_nv = s_nc = 0;
+	s_miss = 0;
+	s_secs = 1;
+	if (WIRE_Start(tap))
+		s_run = true;
+	else
+		quiet();
+}
+
 static AppsResult_t key(KEY_Code_t k)
 {
+	if (k == KEY_ACT_EXIT && s_run) {
+		live(false);
+		return APPS_STAY;
+	}
 	if (k == KEY_ACT_EXIT) {
 		if (!s_mode)
 			return APPS_EXIT;
@@ -909,6 +943,7 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	if ((k == KEY_1 || k == KEY_2) && s_rx && s_vf) {
+		live(false);
 		s_mode = k == KEY_1 ? 1u : 2u;
 		s_at = 0;
 		return APPS_STAY;
@@ -918,13 +953,20 @@ static AppsResult_t key(KEY_Code_t k)
 		for (unsigned i = 1; i < s_nh; i++)
 			if (s_hit[i].dbm > s_hit[b].dbm)
 				b = i;
+		live(false);
 		s_cc = s_hit[b].f;
 		gNxdnInvert = s_hit[b].inv;
 		s_mode = 3;
 		return APPS_STAY;
 	}
-	if (k == KEY_ACT_MENU && s_rx && s_vf)
-		s_run = true;                                    // in the next tick, after the screen says so
+	if ((k == KEY_UP || k == KEY_DOWN) && !s_mode) {    // tune: the next channel or frequency step, as on the main screen
+		APP_Step(k == KEY_UP ? 1 : -1);
+		if (s_run)
+			live(true);
+		return APPS_STAY;
+	}
+	if (k == KEY_ACT_MENU && s_rx && s_vf && !s_mode)
+		live(!s_run);
 	else if (k == KEY_STAR)
 		gNxdnInvert = !gNxdnInvert;
 	else if (k == KEY_9 && !s_mode)
@@ -940,8 +982,14 @@ static AppsResult_t tick(bool full)
 	char b[40];
 
 	if (full) {
-		Clear("NXDN48", "RX ONLY");
+		Clear(gNxdn96 ? "NXDN96" : "NXDN48", "RX ONLY");
 		s_row = 0;
+	}
+	if (s_run) {                                         // listening: what came since the last tick, the voice made
+		NXDN_Poll();
+		sound();
+		sound_end();
+		s_miss = gNxdn.lost;
 	}
 	if (s_mode && s_row >= 10u) {                        // one step of the scan a tick, then the screen
 		if (s_mode == 3u) {
@@ -957,15 +1005,6 @@ static AppsResult_t tick(bool full)
 				s_at = 45000000u;
 			s_at = sweep(s_at, 47000000u, 24u, false);
 		}
-		s_row = 0;
-		return APPS_STAY;
-	}
-	if (s_run && s_row >= 10u) {
-		Print(0, "LISTENING 10 S...", COLOR_TEXT);
-		listen(gVfo.freq);
-		decode(10);
-		quiet();
-		s_run = false;
 		s_row = 0;
 		return APPS_STAY;
 	}
@@ -1003,14 +1042,14 @@ static AppsResult_t tick(bool full)
 		return APPS_STAY;
 	}
 	switch (s_row) {
-	case 0: Put(b, !s_rx || !s_vf ? "NO ROOM" : s_run ? "LISTENING 10 S..." : s_secs ? "MENU: AGAIN" : "MENU: LISTEN 10 S"); break;
+	case 0: if (!s_rx || !s_vf) Put(b, "NO ROOM"); else Put(fq(b, gVfo.freq), s_run ? " LISTENING" : " MENU: LISTEN"); break;
 	case 1: PutInt(Put(b, "FRAMES "), (int)gNxdn.syncs); break;
 	case 2: PutInt(Put(PutInt(Put(b, "LICH "), (int)gNxdn.lich_ok), " SACCH "), (int)gNxdn.sacch_ok); break;
 	case 3: PutInt(Put(PutInt(Put(b, "VOICE "), (int)gNxdn.voice), " RAN "), gNxdn.ran); break;
 	case 4: PutInt(Put(PutInt(Put(b, "CALLS "), (int)gNxdn.calls), " CAC "), (int)gNxdn.cac_ok); break;
 	case 5: PutInt(Put(b, "FROM "), gNxdn.src); break;
 	case 6: PutInt(Put(b, "TO "), gNxdn.dst); break;
-	case 7: PutInt(Put(b, "MISSED "), (int)s_miss); break;
+	case 7: PutInt(Put(PutInt(Put(b, "DBM "), dbm()), " MISSED "), (int)s_miss); break;
 	case 8: Put(b, gNxdnInvert ? "* LEVELS: FLIPPED" : "* LEVELS: NORMAL"); break;
 	case 9: Put(b, gNxdn96 ? "9:96 1SCAN 2SWP 3TRK" : "9:48 1SCAN 2SWP 3TRK"); break;
 	}
@@ -1019,4 +1058,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("NXDN48", enter, key, tick, leave, "MENU  LISTEN 10 S\n1     SCAN CHANNELS\n2     SWEEP 450-470\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE");
+USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN / STOP\nUP DN TUNE\n1     SCAN CHANNELS\n2     SWEEP 450-470\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE");

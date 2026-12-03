@@ -1,7 +1,7 @@
 #ifdef __clang__                     // the radio: the processor's float unit, not the library
 #pragma clang attribute push (__attribute__((target("arch=r3"))), apply_to = function)
 #endif
-// NXDN48 receiver. The facts are from MMDVMHost's NXDN code (GPL); this is written anew from them, nothing copied.
+// NXDN48 / NXDN96 receiver. The facts are from MMDVMHost's NXDN code (GPL); this is written anew from them, nothing copied.
 // 10 samples a symbol. A short low pass, then the frame sync word (10 symbols, -3 +1 -3 +3 -3 -3 +3 +3 -1 +3) by correlation gives
 // the timing, a level's size and the middle; the next 182 symbols are sliced, the frame is unscrambled, then:
 //   (on a radio the levels drift and the sample clock is not the sender's: the middle and the level's size follow the decided
