@@ -19,8 +19,11 @@
 
 #define SPEC_SETTLE_US   3200u           /* F4HWN's default scan delay; bars on a radio with it (2026-11-24) */
 #define SPEC_PER_TICK    3u
-#define SPEC_DBM_MIN   (-130)
-#define SPEC_DBM_MAX    (-50)
+/* The scale follows the noise (1.4): its bottom 3 dB under the quietest column, smoothed sweep by sweep, so the noise
+ * floor shows as a low uneven line and a signal stands up from it; its top 50 dB over that, or the peak if higher.
+ * Before, it was fixed at -130 to -50 dBm and a quiet radio (-136 dBm on 462 MHz, 2026-12-04) drew nothing at all. */
+#define SPEC_SPAN_RAW   100u             /* 50 dB in raw RSSI (0.5 dB) */
+#define SPEC_UNDER_RAW    6u             /* 3 dB */
 
 static uint32_t s_centre;
 static uint8_t  s_step;                  /* index into RADIO_Steps */
@@ -31,6 +34,7 @@ static bool     s_frozen, s_swept;      /* s_frozen: listening on the centre, th
 static bool     s_has_peak;              /* the strongest column stands out of the noise */
 static uint32_t s_khz;                   /* digits typed for a new centre */
 static uint8_t  s_typed;
+static uint16_t s_lo, s_hi;             /* the scale, raw: 0 = not known yet */
 
 static uint32_t freq_at(unsigned i)
 {
@@ -43,12 +47,32 @@ static int dbm_of(uint16_t raw) { return (int)(raw / 2u) - 160; }
 
 static uint8_t height_of(uint16_t raw)
 {
-	int d = dbm_of(raw);
-	if (d <= SPEC_DBM_MIN)
-		return 0;
-	if (d >= SPEC_DBM_MAX)
+	uint16_t lo = s_lo ? s_lo : (uint16_t)(raw > SPEC_UNDER_RAW ? raw - SPEC_UNDER_RAW : 0);   /* first sweep: as it comes */
+	uint16_t hi = s_hi > lo ? s_hi : (uint16_t)(lo + SPEC_SPAN_RAW);
+	if (raw <= lo)
+		return 1;                        /* the floor shows too */
+	if (raw >= hi)
 		return UI_SPECTRUM_H;
-	return (uint8_t)((d - SPEC_DBM_MIN) * UI_SPECTRUM_H / (SPEC_DBM_MAX - SPEC_DBM_MIN));
+	return (uint8_t)(1u + (uint32_t)(raw - lo) * (UI_SPECTRUM_H - 1u) / (hi - lo));
+}
+
+/* a sweep done: the scale from what it saw */
+static void scale(void)
+{
+	uint16_t lo = 0xFFFFu, hi = 0;
+	for (unsigned j = 0; j < UI_SPECTRUM_N; j++) {
+		if (s_rssi[j] && s_rssi[j] < lo)
+			lo = s_rssi[j];
+		if (s_rssi[j] > hi)
+			hi = s_rssi[j];
+	}
+	if (!hi)
+		return;
+	lo = (uint16_t)(lo > SPEC_UNDER_RAW ? lo - SPEC_UNDER_RAW : 0);
+	s_lo = s_lo ? (uint16_t)((s_lo * 3u + lo) / 4u) : lo;   /* slowly: the picture holds still */
+	s_hi = (uint16_t)(s_lo + SPEC_SPAN_RAW);
+	if (hi > s_hi)
+		s_hi = hi;
 }
 
 static void step_text(char *b, uint16_t s)        /* "12.5K", "6.25K", "100K" */
@@ -144,7 +168,8 @@ static void restart(void)
 	s_pos = 0;
 	s_swept = false;
 	s_has_peak = false;
-	gAppsTune = s_centre;                /* PTT transmits here (app.c) */
+	gAppsTune = s_centre;
+	s_lo = s_hi = 0;                /* PTT transmits here (app.c) */
 	if (s_frozen)
 		RADIO_ProbeListen(s_centre);     /* listening follows the centre */
 }
@@ -272,6 +297,9 @@ static AppsResult_t tick(bool full)
 				s_peak = best;
 			s_has_peak = s_rssi[s_peak] >= sum / UI_SPECTRUM_N + 20u;
 			s_swept = true;
+			scale();
+			for (unsigned j = 0; j < UI_SPECTRUM_N; j++)   /* the whole picture on the new scale */
+				UI_SpectrumBar((uint8_t)j, height_of(s_rssi[j]), false);
 			if (had && old != s_peak)
 				UI_SpectrumBar(old, height_of(s_rssi[old]), false);
 			UI_SpectrumBar(s_peak, height_of(s_rssi[s_peak]), s_has_peak);
