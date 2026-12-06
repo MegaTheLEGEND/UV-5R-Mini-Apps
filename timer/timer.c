@@ -12,6 +12,8 @@
 #include "ui/status.h"
 #include "ui/theme.h"
 
+#define APP_NEEDS "APP_TimerGet"                         // the clocks as the system has them (since 1.0.21)
+
 typedef struct { uint32_t from, sum; bool on; } Watch_t;   /* running since `from`, `sum` ms before that */
 
 static Watch_t  s_w[2];                  /* stopwatch, countdown */
