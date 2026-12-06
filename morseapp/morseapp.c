@@ -13,9 +13,11 @@
  * the bottom says how the keys type.
  *
  * Keys: MENU type the message, 1 send it on the air, 2 play it here, 3 a practice group, UP / DOWN send speed 5-40,
- * * listen to CARRIER / TONE, 4 / 6 the TONE level, 0 clear, any key stops sending, EXIT back.
+ * * listen to CARRIER / TONE, 4 / 6 the TONE level, 0 clear, any key stops sending, 5 open CW RADIO (the paddle
+ * keyer, cw.c: the owner's 1.0.15-p3 CW build on the app API), EXIT back.
  * Its state is in .ram2 (.bss is full). */
 #include "app/userapp.h"
+#include "app/rf.h"
 #include "app/app.h"
 #include "app/keys.h"
 #include "driver/st7735s.h"
@@ -26,6 +28,9 @@
 #include "ui/status.h"
 #include "ui/textentry.h"
 #include "ui/theme.h"
+#include "cw.h"
+
+#define APP_RF "TX"                  /* the page writes the capability marker into the app's header */
 
 #define ROW_Y(r)  ((uint8_t)(23u + 10u * (r)))
 #define LINES     3
@@ -48,7 +53,9 @@ static struct {
 	char        buf[COLS + 1];
 	uint16_t    raw;                     /* the key's level now */
 	uint8_t     wpm, mode;
-	bool        typing, key, inited, show_group, redraw, full;
+	bool        typing, key, inited, show_group, redraw, full, cw;
+	const InputFeature_t *in;            /* SYS_FEATURE_INPUT, for the CW screen's paddles */
+	const RfFeature_t    *rf;            /* SYS_FEATURE_RF, revision 2: RF_MODE_CW */
 	const char *why;
 	uint32_t    seed;
 	uint16_t    ms;
@@ -251,6 +258,18 @@ static void send_tick(void)
 	}
 }
 
+static const InputFeature_t *input_feature(void)
+{
+	const InputFeature_t *f = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
+	return f && f->size >= (uint16_t)(offsetof(InputFeature_t, release) + sizeof(f->release)) ? f : 0;
+}
+
+static const RfFeature_t *rf_feature(void)
+{
+	const RfFeature_t *f = (const RfFeature_t *)SYS_Feature(SYS_FEATURE_RF, RF_FEATURE_REV);
+	return f && f->size >= (uint16_t)(offsetof(RfFeature_t, why) + sizeof(f->why)) ? f : 0;
+}
+
 static void enter(void)
 {
 	if (!M.inited) {                     /* .ram2 is not cleared at start-up */
@@ -261,6 +280,9 @@ static void enter(void)
 	}
 	if (M.wpm < 5 || M.wpm > 40)
 		M.wpm = 15;
+	M.in = input_feature();
+	M.rf = rf_feature();
+	M.cw = false;
 	clear();
 	MORSE_DecReset(&M.dec);
 	M.mode = IDLE;
@@ -272,11 +294,23 @@ static void enter(void)
 
 static void leave(void)
 {
+	if (M.cw) {
+		CW_Close();
+		M.cw = false;
+	}
 	stop();
 }
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	if (M.cw) {                          /* the CW screen's keys, EXIT included: it goes back to MORSE */
+		if (CW_Key(k) && !CW_Active()) {
+			M.cw = false;
+			M.full = true;
+			MORSE_DecReset(&M.dec);
+		}
+		return APPS_STAY;
+	}
 	M.redraw = true;
 	if (M.typing) {
 		if (TEXT_Key(&M.te, k, gAppsUptimeMs) != TEXT_EDITING)
@@ -298,6 +332,19 @@ static AppsResult_t key(KEY_Code_t k)
 	case KEY_1: send(true, M.text); break;
 	case KEY_2: send(false, M.text); break;
 	case KEY_3: practice(); break;
+	case KEY_5:                      /* CW RADIO: the paddle keyer on the guarded RF table */
+		if (!M.in || !M.rf) {
+			M.why = "CW RADIO NEEDS A NEWER SYSTEM";
+			break;
+		}
+		M.why = 0;
+		if (!CW_Open(M.in, M.rf))
+			M.why = "CW RADIO BUSY";
+		else {
+			M.cw = true;
+			M.show_group = false;
+		}
+		break;
 	case KEY_0: clear(); MORSE_DecReset(&M.dec); break;
 	case KEY_STAR:
 		gMorseSource = gMorseSource == MORSE_SRC_TONE ? MORSE_SRC_CARRIER : MORSE_SRC_TONE;
@@ -330,6 +377,10 @@ static AppsResult_t tick(bool full)
 	bool k;
 	char c;
 
+	if (M.cw) {                          /* the CW screen draws and keys itself */
+		CW_Tick(full);
+		return APPS_STAY;
+	}
 	if (full)
 		M.redraw = M.full = true;
 	if (M.mode)
@@ -354,8 +405,8 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-static bool busy(void) { return M.mode != IDLE || M.typing; }
+static bool busy(void) { return M.mode != IDLE || M.typing || CW_Busy(); }
 
 USER_APP_FULL("MORSE", enter, key, tick, leave, false, false,
 	"MENU    TYPE MESSAGE\n1       TRANSMIT IT\n2       PLAY HERE\n3       PRACTICE GROUP\nUP/DN   SEND SPEED\n"
-	"*       CARRIER/TONE\n4 6     TONE LEVEL\n0       CLEAR\nEXIT    LEAVE", busy);
+	"*       CARRIER/TONE\n4 6     TONE LEVEL\n5       CW RADIO\n0       CLEAR\nEXIT    LEAVE", busy);
