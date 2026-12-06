@@ -79,7 +79,24 @@ static void report(void)                 /* the system's copies (app/apps.h) */
 	}
 }
 
-static void enter(void) { s_n = 0; }
+static void enter(void)                  /* the clocks go on in the system while the app is closed: take them back */
+{
+	AppTimer_t t;
+
+	s_n = 0;
+	for (uint8_t i = 0; i < 2u; i++) {
+		if (!APP_TimerGet(i, &t))
+			continue;
+		s_w[i].from = t.from;
+		s_w[i].sum = t.sum;
+		s_w[i].on = t.on;
+		if (t.total)
+			s_total = t.total;
+		s_again = t.again;
+	}
+	s_rang = s_w[1].sum >= s_total;     /* it ended while the app was closed */
+	s_down = s_w[1].on ? 1 : 0;
+}
 static void leave(void) {}
 
 static AppsResult_t key(KEY_Code_t k)
