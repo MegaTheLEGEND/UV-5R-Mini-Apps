@@ -18,7 +18,7 @@ extern "C" {                                             // the chip's header ha
 #include "driver/system.h"
 #include "driver/wire.h"
 }
-#include "pager.hpp"
+#include "pager-decoder.hpp"
 
 #define APP_VERSION "0.4"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
