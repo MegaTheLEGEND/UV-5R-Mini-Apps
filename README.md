@@ -4,6 +4,9 @@ The apps of [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini) th
 single C file or, for the bigger ones, a few C or C++ files. Install them from the [Apps page](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#apps): they go into
 the radio's external flash and leave the main flash alone.
 
+On the radio they are under **MENU → APPS** (the Bluetooth ones under **MENU → BLUETOOTH**), with a number beside each one:
+type that number to jump to it. The numbers are the menu's, so they shift as apps are installed or deleted.
+
 | App | What | Category |
 | --- | --- | --- |
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
@@ -19,11 +22,12 @@ the radio's external flash and leave the main flash alone.
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
+| [PAGER](pager-decoder) | **Experimental: run on a radio, no real page heard yet.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 pages; POCSAG can use the chip's own modem without the wire, FLEX needs the receive-audio wire | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [APRS](aprs) | positions, stations heard and messages | Digital |
-| [BLE SCAN](btscan), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
+| [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
 | [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
 | [TRUNK](trunk) | an experiment: the calls of a P25 trunked system, read from its control channel; no voice, receive only | Listen |
