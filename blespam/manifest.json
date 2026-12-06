@@ -1,0 +1,11 @@
+{
+  "name": "BLE SPAM",
+  "title": "BLE spam",
+  "version": "1.2",
+  "category": "Bluetooth",
+  "description": "Pairing pop-ups on phones nearby: Apple, Android, Samsung, Windows, a name flood, or all of them.",
+  "system": "1.0.18",
+  "source": "blespam.c",
+  "warning": "Interferes with other people's phones. Own devices only.",
+  "news": "Each frame stays on the air long enough to be heard, the radio's own Bluetooth link is released so every frame gets a new address, and the screen says whether the controller took the frame."
+}
