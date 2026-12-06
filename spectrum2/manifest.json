@@ -6,6 +6,6 @@
   "description": "The UV-K5 spectrum: 16 to 128 columns, the squelch level yours, the peak kept and heard.",
   "system": "1.0.18",
   "source": "spectrum2.c",
-  "picture": "spectrum.png",
+  "picture": "spectrum2.png",
   "news": "The squelch arrows are the right way round: F+UP raises the squelch, F+DOWN lowers it"
 }

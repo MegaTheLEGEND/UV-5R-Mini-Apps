@@ -21,5 +21,6 @@
   ],
   "needs": "gAppModeIdx",
   "news": "Was NXDN48. MODULATION offers NXDN48 and NXDN96; MENU listens until MENU again; UP and DOWN tune. Delete the old NXDN48 app",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
+  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
+  "picture": "nxdn.png"
 }

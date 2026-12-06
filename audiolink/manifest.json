@@ -8,5 +8,6 @@
   "source": "audiolink.c",
   "needs": "AUDIO_On",
   "news": "New: hear the radio on your phone",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
+  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
+  "picture": "audiolink.png"
 }

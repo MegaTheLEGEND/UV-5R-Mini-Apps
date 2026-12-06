@@ -12,5 +12,6 @@
     "txt.c"
   ],
   "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
-  "warning": "Experimental."
+  "warning": "Experimental.",
+  "picture": "text.png"
 }
