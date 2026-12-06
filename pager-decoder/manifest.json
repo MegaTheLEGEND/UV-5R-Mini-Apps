@@ -1,0 +1,17 @@
+{
+  "name": "PAGER",
+  "title": "Pager",
+  "version": "0.4",
+  "category": "Listen",
+  "description": "POCSAG (512, 1200, 2400 bits/s) and FLEX (1600, 3200, 6400) pages: capcode, function, and the text, with the last eight kept. Receive only. Without the receive-audio wire, POCSAG 512/1200/2400 can come through the radio chip's own FSK modem (experimental: run on a radio, no page heard yet; 512 is the least certain). FLEX needs the wire and is disabled in 0.4 (see the warning). Or set MODULATION to POCSAG or FLEX and the main screen says each page on its frequency.",
+  "sources": [
+    "pager.cpp",
+    "pager.hpp"
+  ],
+  "picture": "pager.png",
+  "needs": "APP_ModeSay,gAppModeIdx,APP_Background",
+  "system": "1.0.18",
+  "warning": "Experimental: tested on synthetic signals on a PC, and run on a radio, but no real paging signal has been heard yet. 0.4 fixes the 10-second restart (the receive loop now keeps each pass short) and the speaker static (the AF DAC at zero). The speaker fix mutes the wire's audio too, so FLEX is disabled in 0.4 until the firmware offers an amplifier mute; POCSAG through the chip's modem still works. The no-wire path uses the chip's FSK modem with the register values of the firmware's TEXT app; it tries the data polarity both ways, so a full batch with no idle word can be ambiguous.",
+  "news": "0.4: the 10-second restart and the speaker static fixed; the chip reads the full 64-byte batch. FLEX disabled (the wire's audio is muted) until a firmware amplifier mute",
+  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md) for FLEX; POCSAG 512/1200/2400 can also use the chip's own FSK modem without it"
+}
