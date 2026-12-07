@@ -1,19 +1,21 @@
 {
   "name": "MORSE",
   "title": "Morse",
-  "version": "1.3",
+  "version": "1.5",
   "category": "Digital",
-  "description": "Reads Morse off the air, sends what you type, and gives you practice groups. 5 opens CW RADIO: PTT-A and PTT-B are the paddles, an iambic keyer, and a carrier on the channel's own frequency and power through every transmit check (system with RF revision 2 or newer; 2 is local practice).",
+  "description": "Opens in CW RADIO with the receiver on. PTT-A and PTT-B are the iambic paddles. UP/DOWN tunes, 4/6 adjusts WPM, 2 is local practice, 3 is receive only, and * opens the waterfall. Requires system RF revision 2.",
   "system": "1.0.18",
   "id": 8,
   "sources": [
     "morseapp.c",
     "cw.c",
     "cw.h",
+    "cw_waterfall.c",
+    "cw_waterfall.h",
     "keyer.c",
     "keyer.h"
   ],
   "picture": "morseapp.png",
-  "news": "CW RADIO: 5 opens a paddle keyer on PTT-A and PTT-B, keying the channel through every transmit check, with a local sidetone (needs a system with RF revision 2).",
+  "news": "Direct QSK entry, separate RX and TX frequencies, and a receive-only waterfall that returns to CW when you tune.",
   "needs": "SYS_Feature"
 }
