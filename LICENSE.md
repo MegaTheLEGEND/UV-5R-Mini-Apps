@@ -1,7 +1,14 @@
 # Licence
 
-The MIT License below, with the Commons Clause condition. You may use, copy, change and share this software,
+The MIT License below, with the Commons Clause condition and a credit condition. You may use, copy, change and share this software,
 also inside a business. You may not sell it.
+
+## Credit condition
+
+Anyone who shares this software or a work made from it, as source or as a built image, or uses it in a product or
+service that others receive, must credit UV-5R-Mini-Apps and link to the original repository, https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps,
+where the people who receive it can see it (for example the README, the download page or the documentation). This
+condition applies together with the license and the Commons Clause below. Third-party code keeps its own license.
 
 ## "Commons Clause" License Condition v1.0
 
