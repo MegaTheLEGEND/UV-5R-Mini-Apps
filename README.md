@@ -81,3 +81,10 @@ welcome. Your own apps can also stay in your own repository: paste its link on t
 
 The tests are in the firmware's repository, which expects this one next to it (or its folder in `UV5R_APPS`):
 `python tests/extra_host.py`, `node tests/userapp_host.mjs`, `node tests/bitchat_host.mjs`.
+
+## Licence
+
+[MIT with the Commons Clause](LICENSE.md). You may use, copy, change and share these apps, also inside a business. You may
+not sell them. This summary is not the licence; the text in [LICENSE.md](LICENSE.md) is.
+
+Third-party code keeps its own licence, for example mbelib (ISC, the `MBELIB-COPYRIGHT` file beside it).
