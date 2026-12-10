@@ -198,25 +198,26 @@ static void bottom(const char *hint)
 
 static void title(void)
 {
-	UI_TitleBar(s_view >= V_SET ? "APRS SET" : s_view >= V_MSG ? "APRS MESSAGE" : "APRS", "");
+	char f[12];
+
+	APPS_FormatMhz(f, aprs_freq());
+	UI_TitleBar(s_view >= V_SET ? "APRS SET" : s_view >= V_MSG ? "APRS MESSAGE" : "APRS", s_view >= V_MSG && s_view < V_SET ? "" : f);
 }
 
-/* The list: the frequency large, how many were heard, then a row each: call, what it sent, how far (or how long ago).
+/* The list: how many were heard, then a row each: call, what it sent, how far (or how long ago).
  * The row UP/DOWN are on is filled. */
-#define LIST_Y(r)   ((uint8_t)(47u + 11u * (r)))
+#define LIST_Y(r)   ((uint8_t)(30u + 12u * (r)))
 
 static void draw_list(void)
 {
 	char b[24], *o;
 
-	APPS_FormatMhz(b, aprs_freq());
-	UI_PrintString(b, 4, 16, COLOR_TEXT, COLOR_BG, 2);
 	if (!s_n)
 		put(b, "LISTENING");
 	else
 		put(APPS_PutInt(b, s_n), s_n == 1u ? " STATION" : " STATIONS");
-	UI_PrintPadded(b, 4, 33, COLOR_RX, COLOR_BG, 20);
-	ST7735S_FillRect(0, 43, LCD_WIDTH, 1, COLOR_FAINT);
+	UI_PrintPadded(b, 4, 16, COLOR_RX, COLOR_BG, 20);
+	ST7735S_FillRect(0, 27, LCD_WIDTH, 1, COLOR_FAINT);
 	for (unsigned r = 0; r < HEARD_N; r++) {
 		bool on = r < s_n && r == s_sel;
 		uint16_t bg = on ? COLOR_ACCENT : COLOR_BG;
