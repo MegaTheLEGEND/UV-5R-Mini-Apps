@@ -1,8 +1,8 @@
 /* RICKROLL: the chorus of "Never Gonna Give You Up" as tones on the selected channel, with RADIO_TxPitch (system
  * 1.0.25). MENU sends or stops it; BUTTON MAP's "RICKROLL PLAY" opens it and sends at once. UP/DOWN the tempo, 4/6 the
  * transpose, 0 puts both back, EXIT leaves. A part stops at about 50 s, before the core's 60 s ceiling on an app's
- * transmission, and the next one follows. The radio keeps 4, 6, 0, * and # for DTMF while it transmits, so those work
- * while the melody is stopped. */
+ * transmission, and the next one follows. While it transmits the radio keeps 4, 6 and 0 for DTMF, so those work
+ * while the melody is stopped; * and # are claimed and work all the time. */
 #include "app/userapp.h"
 
 #define APP_NEEDS "RADIO_TxPitch"
