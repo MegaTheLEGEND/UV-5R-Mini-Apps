@@ -1,7 +1,7 @@
 {
   "name": "DMR",
   "title": "DMR (experimental)",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Listen",
   "description": "Experimental: not yet tried on a radio. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
   "sources": [

@@ -1,7 +1,7 @@
 {
   "name": "MORSE",
   "title": "Morse",
-  "version": "1.5",
+  "version": "1.6",
   "category": "Digital",
   "description": "Opens in CW RADIO with the receiver on. PTT-A and PTT-B are the iambic paddles. UP/DOWN tunes, 4/6 adjusts WPM, 2 is local practice, 3 is receive only, and * opens the waterfall. Requires system RF revision 2.",
   "system": "1.0.18",
