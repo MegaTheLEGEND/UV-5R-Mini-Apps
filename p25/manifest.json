@@ -1,7 +1,7 @@
 {
   "name": "P25",
   "title": "P25",
-  "version": "1.4",
+  "version": "1.5",
   "category": "Listen",
   "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only. Or set MODULATION to P25 and the main screen plays P25 voice on its frequency.",
   "sources": [

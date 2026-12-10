@@ -1058,4 +1058,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN / STOP\nUP DN TUNE\n1     SCAN CHANNELS\n2     SWEEP 450-470\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE");
+USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SWEEP 450-470\n3  FOLLOW CALLS\n9  96/48\n*  FLIP LEVELS\nEXIT  STOP/LEAVE");
