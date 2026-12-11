@@ -1,4 +1,5 @@
-/* THEME: the colors of the radio's own screens, through the system's theme table (SYS_FEATURE_THEME, ui/theme.h).
+/* THEME: the colors of the radio's own screens, through the system's theme table (SYS_FEATURE_THEME, ui/theme.h), and
+ * the font of the channel name (revision 2 of that table, ui/userfont.h).
  *
  * The system draws with ten COLOR_* roles. This app keeps a working copy of the ten, read with get when it opens, and
  * writes nothing until the person applies it: 2 calls set, 3 calls reset. Nothing here touches the flash itself, and
@@ -11,15 +12,22 @@
  * move a column, UP/DOWN a row), 1 the presets. The app's own frames keep the default colors, so they stay readable
  * whatever is chosen. Every preset meets the contrast rule.
  *
+ * 4 opens the FONT screen: the built-in font and the two slots the Tools page fills, with the name and size each slot
+ * says (font_info), EMPTY for a slot with no font, which cannot be chosen. UP/DOWN move over the rows, MENU or 2 uses
+ * the one under the cursor (font_set), EXIT goes back. The app cannot read a slot's glyphs, so there is no preview of
+ * the name here. A system of revision 1 has no fonts: then the table is taken at revision 1 and the screen is one
+ * line, NEEDS A NEWER SYSTEM. The app still installs on such a radio, because its manifest asks for the table's id,
+ * not for a revision of it (tools/mkapi.py, web/lib/userapp.js hasNeeds).
+ *
  * Measured on the PC only: it builds with the page's toolchain and runs in the emulator (tests/oldapps_emu.mjs), not
  * yet on a radio. No heap: the working copy and the flags are small statics, the palette and presets are in ROM. */
 #include <stddef.h>
 #include "app/userapp.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 
-enum { P_LIST = 0, P_PICK, P_PRESET, P_MSG };
-enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET };
+enum { P_LIST = 0, P_PICK, P_PRESET, P_FONT, P_MSG };
+enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET, M_FONT };
 
 #define GRID_X    6u                         /* the picker: 6 columns */
 #define GRID_Y    5u                         /* by 5 rows of 16 px swatches */
@@ -31,8 +39,8 @@ enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET };
 
 static const ThemeFeature_t *s_t;
 static uint16_t s_work[THEME_COUNT];         /* the colors the person is choosing; nothing is written until 2 */
-static uint8_t  s_phase, s_sel, s_pick, s_presel, s_msg;
-static bool     s_dirty, s_clear, s_confirm;
+static uint8_t  s_phase, s_sel, s_pick, s_presel, s_msg, s_fontsel;
+static bool     s_dirty, s_clear, s_confirm, s_fonts;   /* s_fonts: the table at revision 2, with the fonts */
 
 /* The roles as the main screen shows them: the COLOR_* macros' names in words. */
 static const char *const s_roles[THEME_COUNT] = {
@@ -90,6 +98,7 @@ static const char *const s_msgs[][4] = {
 	{ "REFUSED", "BUSY, OR A CHANGE WAS", "JUST SAVED. TRY AGAIN", "IN A MOMENT." },
 	{ "UNSAVED, EXIT AGAIN", "", "THESE COLORS ARE NOT", "APPLIED YET." },
 	{ "DEFAULT COLORS BACK", "", "THE SCREENS USE THE", "SYSTEM'S OWN COLORS." },
+	{ "FONT APPLIED", "", "THE CHANNEL NAME NOW", "USES THIS FONT." },
 };
 
 /* ---------------------------------------------------------------------------------------- the system's rule */
@@ -263,6 +272,74 @@ static void draw_none(void)
 	Print(9, "EXIT  LEAVE", COLOR_DIM);
 }
 
+/* A slot with a font in it: the built-in font (0) always, 1 and 2 when the radio's own check passes. */
+static bool font_ok(unsigned slot)
+{
+	char    name[17];
+	uint8_t w, h;
+
+	return slot == 0 || (s_fonts && s_t->font_info(slot, name, &w, &h));
+}
+
+/* The next row of the FONT screen that can be chosen: an empty slot is listed, and stepped over. */
+static uint8_t font_next(uint8_t from, int dir)
+{
+	uint8_t s = from;
+
+	for (unsigned i = 0; i < 3; i++) {
+		s = (uint8_t)((s + 3 + (unsigned)dir) % 3);
+		if (font_ok(s))
+			return s;
+	}
+	return from;
+}
+
+static void font_row(uint8_t slot, uint8_t y, bool sel)
+{
+	char     name[17], t[8], *o;
+	uint8_t  w = 0, h = 0;
+	uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
+
+	ST7735S_FillRect(0, y, LCD_WIDTH, ROW_H, bg);   /* the row is cleared too, so a moved bar leaves nothing */
+	if (slot == 0) {
+		UI_PrintPadded("BUILT-IN", 2, y, COLOR_TEXT, bg, 20);
+		return;
+	}
+	if (!font_ok(slot)) {
+		UI_PrintPadded("EMPTY", 2, y, COLOR_DIM, bg, 20);
+		return;
+	}
+	s_t->font_info(slot, name, &w, &h);
+	for (char *p = name; *p; p++)             /* the radio's own font has no small letters */
+		if (*p >= 'a' && *p <= 'z')
+			*p = (char)(*p - 'a' + 'A');
+	UI_PrintPadded(name, 2, y, COLOR_TEXT, bg, 13);
+	if (w) {
+		o = PutInt(t, w);
+		*o++ = 'X';
+		o = PutInt(o, h);
+		UI_PrintString(t, 98, y, COLOR_DIM, bg, 1);
+	}
+}
+
+static void draw_font(bool full)
+{
+	if (!s_fonts) {
+		Clear("FONT", "");
+		Print(3, "NEEDS A NEWER SYSTEM", COLOR_TEXT);
+		Print(6, "UPDATE THE RADIO", COLOR_DIM);
+		Print(9, "EXIT  BACK", COLOR_DIM);
+		return;
+	}
+	if (full)
+		Clear("FONT", "");
+	for (unsigned slot = 0; slot < 3; slot++)
+		font_row((uint8_t)slot, (uint8_t)(ROW_TOP + ROW_H * slot), slot == s_fontsel);
+	Print(5, "UP/DN   MOVE", COLOR_DIM);
+	Print(6, "MENU/2  USE", COLOR_DIM);
+	Print(7, "EXIT    BACK", COLOR_DIM);
+}
+
 /* ---------------------------------------------------------------------------------------- writing */
 /* set takes all ten at once. False can mean the contrast rule, a transmission or programming, or the one-second
  * gap between writes: say which, as far as the app can tell. */
@@ -299,16 +376,23 @@ static bool table_ok(const ThemeFeature_t *f)
 
 static void enter(void)
 {
-	const ThemeFeature_t *f = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, THEME_FEATURE_REV);
+	const ThemeFeature_t *f1 = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 1);
+	const ThemeFeature_t *f2 = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 2);
 
-	s_t = table_ok(f) ? f : 0;
+	/* revision 2 adds the channel name's font; a revision 1 system still gives the colors */
+	s_t = table_ok(f1) ? f1 : 0;
+	s_fonts = s_t && f2 && f2->size >= offsetof(ThemeFeature_t, font_info) + sizeof(f2->font_info);
 	s_phase = P_LIST;
-	s_sel = s_pick = s_presel = s_msg = 0;
+	s_sel = s_pick = s_presel = s_msg = s_fontsel = 0;
 	s_dirty = s_clear = true;
 	s_confirm = false;
 	if (s_t)
 		for (unsigned i = 0; i < THEME_COUNT; i++)
 			s_work[i] = s_t->get(i);
+	if (s_fonts) {
+		unsigned active = s_t->font_get();
+		s_fontsel = (uint8_t)(active <= 2 ? active : 0);
+	}
 }
 
 static void leave(void) { }
@@ -320,7 +404,7 @@ static AppsResult_t key(KEY_Code_t k)
 	if (!s_t)
 		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
 	if (k == KEY_ACT_EXIT) {
-		if (s_phase == P_PICK || s_phase == P_PRESET) {
+		if (s_phase == P_PICK || s_phase == P_PRESET || s_phase == P_FONT) {
 			s_phase = P_LIST;
 			s_clear = true;
 			return APPS_STAY;
@@ -359,6 +443,24 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		return APPS_STAY;
 	}
+	if (s_phase == P_FONT) {
+		if (!s_fonts)                 /* a system of revision 1: the screen says so, and nothing here writes */
+			return APPS_STAY;
+		if (k == KEY_ACT_MENU || d == 2) {
+			if (font_ok(s_fontsel)) {
+				s_msg = s_t->font_set(s_fontsel) ? M_FONT : M_BUSY;
+				s_phase = P_MSG;
+				s_clear = true;
+			}
+		} else if (k == KEY_ACT_UP) {
+			s_fontsel = font_next(s_fontsel, -1);
+			s_dirty = true;
+		} else if (k == KEY_ACT_DOWN) {
+			s_fontsel = font_next(s_fontsel, 1);
+			s_dirty = true;
+		}
+		return APPS_STAY;
+	}
 	if (s_phase == P_PRESET) {
 		if (k == KEY_ACT_MENU) {
 			for (unsigned i = 0; i < THEME_COUNT; i++)
@@ -393,6 +495,11 @@ static AppsResult_t key(KEY_Code_t k)
 		s_phase = P_PRESET;
 		s_presel = 0;
 		s_clear = true;
+	} else if (d == 4) {
+		if (s_fonts && !font_ok(s_fontsel))
+			s_fontsel = 0;
+		s_phase = P_FONT;
+		s_clear = true;
 	} else if (d == 2) {
 		do_apply();
 	} else if (d == 3) {
@@ -416,6 +523,8 @@ static AppsResult_t tick(bool full)
 			draw_pick(full);
 		else if (s_phase == P_PRESET)
 			draw_preset(full);
+		else if (s_phase == P_FONT)
+			draw_font(full);
 		else if (s_phase == P_MSG)
 			draw_msg(full);
 		else
@@ -431,4 +540,5 @@ USER_APP("THEME", enter, key, tick, leave,
 	"1       PRESETS\n"
 	"2       APPLY\n"
 	"3       DEFAULTS\n"
+	"4       FONT OF THE NAME\n"
 	"EXIT    LEAVE");
