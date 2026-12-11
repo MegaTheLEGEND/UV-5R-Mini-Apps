@@ -50,6 +50,8 @@ static void draw(bool full)
 		m.num[i] = 0;
 		m.hidden[i] = false;
 	}
+	m.note = 0;
+	m.warn = false;
 	m.title = "FREQ LIST";
 	m.edit = m.corner_warn = false;
 	m.cursor = -1;
