@@ -15,6 +15,8 @@
 //              the link control again (BPTC 128,77, 5-bit checksum), so a call joined late is still named
 #include "dmri.h"
 
+void *memcpy(void *to, const void *from, __SIZE_TYPE__ n);
+
 Dmr_t gDmr;
 
 #define RING   2048u                 // samples, 85 ms: the wire brings 32 at a time, voice is made between
@@ -24,6 +26,14 @@ Dmr_t gDmr;
 #define TAIL   276u                  // samples after a sync's last symbol until its burst is all there
 #define NTAP   25u
 #define NPAT   4u
+#define EQF    2u                    // the equalizer: symbols on each side of the one decided,
+#define EQB    3u                    // and how many decided ones it feeds back
+#define EQN    (2u * EQF + 1u + EQB)
+#define MU_SYNC 0.4f                 // how fast it learns: on a sync, whose symbols are known,
+#define PASSES 1u                   // times a burst is gone over to learn before the pass that decides
+#define LAST 0.0f
+#define QEQ 0
+#define MU_DATA 0.15f                // and on its own decisions
 
 static const float TAP[13] = { 0.019773f, 0.019476f, 0.009174f, -0.009069f, -0.028797f, -0.040830f, -0.036345f, -0.010347f,
                                0.035814f, 0.093942f, 0.150908f, 0.192462f, 0.207676f };
@@ -42,6 +52,7 @@ typedef struct {
 	uint8_t  bad, missed, frags;         // EMBs wrong in a row, syncs missed in a row, link control pieces held
 	uint8_t  pat;
 	int8_t   vote;                       // how sure the slot number is
+	int8_t   q;                          // the sampling instant past a symbol's sample, quarter samples, from the last sync
 	bool     voice_sync;                 // the pending sync is a voice sync's shape (sign as found)
 	bool     pi;                         // a privacy header came
 	bool     fresh;                      // src and dst belong to the call now beginning or running
@@ -67,6 +78,7 @@ typedef struct {
 	float    sym[144], sym2[144];        // a burst's symbols as sampled, with the CACH's 12 first
 	uint8_t  bits[33], cach[3];
 	uint8_t  m196[196], d96[12], g[128];
+	float    w[EQN], good[EQN];          // the equalizer's weights, and as they were after the last burst that made sense
 	DmrData_t data;
 } Rx_t;
 
@@ -96,6 +108,7 @@ void DMR_Reset(void *room)
 		p->pvar[k] = sq - sum * sum / 24.0f;
 	}
 	DMRD_Reset(&p->data);
+	p->w[EQF] = p->good[EQF] = 1;           // the equalizer starts by changing nothing
 	s = p;
 }
 
@@ -466,27 +479,61 @@ static float fit(const float *x, float *a, float *m)
 	return err;
 }
 
-// slice the burst at end into s->bits and s->cach as if the levels were the right way up; returns the shift taken, quarter samples
-static int slice(uint32_t end, float a0, float m0)
+// The equalizer. A transmitter or receiver that cuts the low end (a voice path's high pass: a handheld sending DMR as sound,
+// say) leaves each symbol short of what the ones before it should have left behind. That is put back from the decisions already
+// made (decision feedback). The weights learn from each sync, which is known, and from the decisions (LMS); on a clean signal
+// they stay as they start. s->sym, with the burst's middle m and level size a, into s->sym2. want: the sync's 24 symbols, or 0.
+// Returns the mean squared distance from the levels.
+static float equalize(float a, float m, const int8_t *want, int sign, float step)
 {
-	float best = 1e30f, ba = a0, bm = m0;
-	int bq = 0;
+	float past[EQB] = { 0 }, x[2u * EQF + 1u], err = 0;
 
-	for (int q = -4; q <= 4; q++) {
-		float a = a0, m = m0, e;
-		gather(s->sym2, end, q);
-		e = fit(s->sym2, &a, &m);
-		if (e < best) {
-			best = e;
-			ba = a;
-			bm = m;
-			bq = q;
-			for (unsigned i = 0; i < 144u; i++)
-				s->sym[i] = s->sym2[i];
-		}
-	}
 	for (unsigned i = 0; i < 144u; i++) {
-		int l = level((s->sym[i] - bm) / ba);
+		float v = 0, n = 1.0f, d, mu = MU_DATA;
+		for (unsigned j = 0; j < 2u * EQF + 1u; j++) {
+			int k = (int)(i + j) - (int)EQF;
+			x[j] = (s->sym[k < 0 ? 0 : k > 143 ? 143 : k] - m) / a;
+			v += s->w[j] * x[j];
+			n += x[j] * x[j];
+		}
+		for (unsigned j = 0; j < EQB; j++) {
+			v += s->w[2u * EQF + 1u + j] * past[j];
+			n += past[j] * past[j];
+		}
+		s->sym2[i] = v;                              // equalized, in levels (sym2 is free once the instant is chosen)
+		if (want && i >= 66u && i < 90u) {           // the sync: symbols 54..77 of the burst, after the CACH's 12
+			d = (float)(sign * want[i - 66u]);
+			mu = MU_SYNC;
+		} else
+			d = (float)level(v);
+		err += (v - (float)level(v)) * (v - (float)level(v));
+		mu = step * mu * (d - v) / n;
+		for (unsigned j = 0; j < 2u * EQF + 1u; j++)
+			s->w[j] += mu * x[j];
+		for (unsigned j = 0; j < EQB; j++)
+			s->w[2u * EQF + 1u + j] += mu * past[j];
+		for (unsigned j = EQB - 1u; j; j--)
+			past[j] = past[j - 1u];
+		past[0] = d;
+	}
+	return err / 144.0f;
+}
+
+// slice the burst at end into s->bits and s->cach as if the levels were the right way up; returns the shift taken, quarter samples
+static void slice(uint32_t end, float a0, float m0, int q, const int8_t *want, int sign)
+{
+	float ba = a0, bm = m0;
+
+	gather(s->sym, end, q);                       // the instant is the sync's: fitting it to the burst misleads on a distorted signal
+	(void)fit(s->sym, &ba, &bm);
+	for (unsigned p = 0; p < PASSES; p++)
+		(void)equalize(ba, bm, want, sign, 1);
+	if (equalize(ba, bm, want, sign, LAST) < 0.5f)             // a burst that made sense: keep what was learned; noise: forget it
+		memcpy(s->good, s->w, sizeof s->w);
+	else
+		memcpy(s->w, s->good, sizeof s->w);
+	for (unsigned i = 0; i < 144u; i++) {
+		int l = level(s->sym2[i]);
 		unsigned d = l == 3 ? 1u : l == 1 ? 0u : l == -1 ? 2u : 3u;      // +3 01, +1 00, -1 10, -3 11
 		uint8_t *to = i < 12u ? s->cach : s->bits;
 		unsigned k = i < 12u ? i : i - 12u;
@@ -495,7 +542,6 @@ static int slice(uint32_t end, float a0, float m0)
 	}
 	gDmr.dev = ba;
 	gDmr.mid = bm;
-	return bq;
 }
 
 static void turn_over(void)                          // the levels the other way up: each dibit's first bit
@@ -547,15 +593,14 @@ static void burst(unsigned t, uint32_t end, bool sync)
 	Track_t *k = &s->tr[t];
 	DmrSlot_t *o = &gDmr.t[t];
 	float a = sync ? (k->a < 0 ? -k->a : k->a) : k->ta, m = sync ? k->m : k->tm;
-	int q;
 	uint32_t next;
 
 	if (!sync && !o->voice) {                         // nothing due here but a sync
 		k->due = end + PERIOD;
 		return;
 	}
-	q = slice(end, a, m);
-	next = end + PERIOD + (uint32_t)(q >= 2 ? 1 : q <= -2 ? -1 : 0);
+	slice(end, a, m, k->q, sync ? s->pat[k->pat] : 0, k->a < 0 ? -1 : 1);
+	next = end + PERIOD;
 	k->due = next;
 	if (sync) {
 		k->seen = end;
@@ -654,6 +699,21 @@ static void burst(unsigned t, uint32_t end, bool sync)
 
 // ---- the samples ----
 
+// how alike the signal ending at sample e is to pattern p, squared (0..1)
+static float likeness(uint32_t e, unsigned p)
+{
+	float sum = 0, sq = 0, dot = 0;
+
+	for (unsigned i = 0; i < 24u; i++) {
+		float v = at(e - (23u - i) * SPS);
+		sum += v;
+		sq += v * v;
+		dot += v * (float)s->pat[p][i];
+	}
+	float var = sq - sum * sum / 24.0f, cov = dot - sum * s->psum[p] * (1.0f / 24.0f);
+	return var > 0 ? cov * cov / (var * s->pvar[p]) : 0;
+}
+
 static void take_sync(void)                          // the best match is past its peak: which slot is it
 {
 	uint32_t e = s->b_at;
@@ -684,6 +744,11 @@ static void take_sync(void)                          // the best match is past i
 	gDmr.syncs++;
 	k->pend = true;
 	k->at = e;
+	{                                                // the top of the parabola through the likeness at the peak and beside it
+		float b = likeness(e - 1u, s->bp), c = likeness(e + 1u, s->bp), f = b + c - 2.0f * s->br;
+		float x = f < 0 ? 2.0f * (b - c) / f : 0;
+		k->q = (int8_t)(x >= 1.5f ? 2 : x >= 0.5f ? 1 : x > -0.5f ? 0 : x > -1.5f ? -1 : -2);
+	}
 	k->r = s->br;
 	k->a = s->ba;
 	k->m = s->bm;
