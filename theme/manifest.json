@@ -1,12 +1,12 @@
 {
   "name": "THEME",
   "title": "Theme",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Tools",
-  "description": "Sets the colors of the radio's own screens, and which of the channel-name fonts from the Tools page draws the name. The built-in apps and apps from the Apps page keep their own colors.",
+  "description": "Sets the colors of the radio's own screens, the font of the channel name, and the font the menus and settings are drawn in, from the fonts on the Tools page. The built-in apps and apps from the Apps page keep their own colors.",
   "needs": "SYS_FEATURE_THEME",
   "source": "theme.c",
   "picture": "theme.png",
-  "news": "1.1: key 4 opens FONT, the built-in font or one of the two slots the Tools page fills.",
+  "news": "1.2: the FONT screen's MENUS target sets the font of the menus and settings, which needs a 6 x 8 font; 4 and 6 choose NAME or MENUS. 1.1: key 4 opens FONT, the built-in font or one of the two slots the Tools page fills.",
   "warning": "Hold EXIT while switching on to get the default colors back."
 }
