@@ -11,7 +11,7 @@
 // From the PC (radiomon `!app ...`; the radio does nothing else meanwhile):
 //   f F       listen on F (10 Hz units)                 x   stop            l SEC  decode that long (up to 40)     s  the totals
 //   m         the text messages                         o   the voice on the speaker on / off (on at the start)
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
 #include "app/userapp.h"
@@ -109,9 +109,11 @@ void DMR_Voice(unsigned t, const uint8_t bits[9])
 		s_vlost++;
 }
 
-static void sound(void)                                  // one voice frame into sound if there is room; the sound on to the DAC
+// up to three voice frames into sound while there is room (a tick comes less often than a frame does: one a tick filled the queue
+// and dropped frames); the sound on to the DAC
+static void sound(void)
 {
-	if (s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u) {
+	for (unsigned done = 0; done < 3u && s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u; done++) {
 		int16_t out[160];
 		uint32_t t = SYSTEM_Raw(), us;
 
@@ -125,6 +127,7 @@ static void sound(void)                                  // one voice frame into
 			s_sound = FMRX_PcmStart();
 		for (unsigned i = 0; i < 160u; i++)
 			s_pcm[s_pin++ % PCMN] = out[i];
+		DMR_Poll();                                      // the signal read between: a frame takes 10 ms
 	}
 	while (s_sound && s_pout != s_pin) {
 		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
@@ -538,7 +541,7 @@ static const char *num(const char *s, uint32_t *v)
 
 static void totals(void)
 {
-	char b[130], *o;
+	char b[320], *o;                                  // counts that run on pass 130 characters
 
 	o = PutInt(Put(b, "@n syncs "), (int)gDmr.syncs);
 	o = PutInt(Put(o, " voice "), (int)gDmr.vsync);
@@ -659,7 +662,7 @@ static void vm_say(char *b, uint16_t color)
 
 static void vm_who(void)                                 // who talks, on the main screen once a call; again with the name they send
 {
-	char b[130], *p;
+	char b[320], *p;
 
 	for (unsigned t = 0; t < 2u; t++) {
 		const DmrSlot_t *o = &gDmr.t[t];
