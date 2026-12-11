@@ -427,7 +427,9 @@ static void sample(int32_t in)
 	r = sync_at(s->n - 1u, &a, &m);
 	if (s->best > 0 && s->n - 2u == s->b_at)
 		s->after = r;
-	if (r > 0.6f && r > s->best) {
+	// a lone sync may be a poor likeness (a cut low end bends it); one that comes before the next is due must be a good one,
+	// or a likeness inside the voice is taken for it and the real one is lost
+	if (r > (s->fly && s->n + 2u < s->fly ? 0.85f : 0.6f) && r > s->best) {
 		s->before = s->r1;
 		s->best = r;
 		s->b_at = s->n - 1u;
