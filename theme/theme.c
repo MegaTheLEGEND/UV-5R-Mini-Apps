@@ -1,5 +1,6 @@
-/* THEME: the colors of the radio's own screens, through the system's theme table (SYS_FEATURE_THEME, ui/theme.h), and
- * the font of the channel name (revision 2 of that table, ui/userfont.h).
+/* THEME: the colors of the radio's own screens, through the system's theme table (SYS_FEATURE_THEME, ui/theme.h), the
+ * font of the channel name (revision 2 of that table, ui/userfont.h) and the font of the menus and settings (revision
+ * 3).
  *
  * The system draws with ten COLOR_* roles. This app keeps a working copy of the ten, read with get when it opens, and
  * writes nothing until the person applies it: 2 calls set, 3 calls reset. Nothing here touches the flash itself, and
@@ -13,21 +14,25 @@
  * whatever is chosen. Every preset meets the contrast rule.
  *
  * 4 opens the FONT screen: the built-in font and the two slots the Tools page fills, with the name and size each slot
- * says (font_info), EMPTY for a slot with no font, which cannot be chosen. UP/DOWN move over the rows, MENU or 2 uses
- * the one under the cursor (font_set), EXIT goes back. The app cannot read a slot's glyphs, so there is no preview of
- * the name here. A system of revision 1 has no fonts: then the table is taken at revision 1 and the screen is one
- * line, NEEDS A NEWER SYSTEM. The app still installs on such a radio, because its manifest asks for the table's id,
- * not for a revision of it (tools/mkapi.py, web/lib/userapp.js hasNeeds).
+ * says (font_info), EMPTY for a slot with no font, which cannot be chosen. 4 and 6 choose what the font is for: the
+ * NAME, the channel name on the main screen (font_set), or MENUS, every string the radio draws with UI_PrintString
+ * (sysfont_set, revision 3). A menu font has to fit the radio's 6 x 8 cell, so a larger slot shows TOO BIG and cannot be
+ * chosen. UP/DOWN move over the rows, MENU or 2 uses the one under the cursor, EXIT goes back. The app cannot read a
+ * slot's glyphs, so there is no preview of the name here. A system of revision 1 has no fonts: then the table is taken
+ * at revision 1 and the screen is one line, NEEDS A NEWER SYSTEM. A revision 2 system has the name font only: its
+ * MENUS target says so. The app still installs on such a radio, because its manifest asks for the table's id, not for a
+ * revision of it (tools/mkapi.py, web/lib/userapp.js hasNeeds).
  *
  * Measured on the PC only: it builds with the page's toolchain and runs in the emulator (tests/oldapps_emu.mjs), not
  * yet on a radio. No heap: the working copy and the flags are small statics, the palette and presets are in ROM. */
 #include <stddef.h>
 #include "app/userapp.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 
 enum { P_LIST = 0, P_PICK, P_PRESET, P_FONT, P_MSG };
-enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET, M_FONT };
+enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET, M_FONT, M_SYSFONT };
+enum { T_NAME = 0, T_MENUS };              /* what the FONT screen's choice is for */
 
 #define GRID_X    6u                         /* the picker: 6 columns */
 #define GRID_Y    5u                         /* by 5 rows of 16 px swatches */
@@ -39,8 +44,9 @@ enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET, M_FONT };
 
 static const ThemeFeature_t *s_t;
 static uint16_t s_work[THEME_COUNT];         /* the colors the person is choosing; nothing is written until 2 */
-static uint8_t  s_phase, s_sel, s_pick, s_presel, s_msg, s_fontsel;
-static bool     s_dirty, s_clear, s_confirm, s_fonts;   /* s_fonts: the table at revision 2, with the fonts */
+static uint8_t  s_phase, s_sel, s_pick, s_presel, s_msg, s_fontsel, s_ftarget;
+static bool     s_dirty, s_clear, s_confirm, s_fonts, s_sysfonts;
+/* s_fonts: the table at revision 2, with the channel name's font; s_sysfonts: revision 3, with the system font's */
 
 /* The roles as the main screen shows them: the COLOR_* macros' names in words. */
 static const char *const s_roles[THEME_COUNT] = {
@@ -99,6 +105,7 @@ static const char *const s_msgs[][4] = {
 	{ "UNSAVED, EXIT AGAIN", "", "THESE COLORS ARE NOT", "APPLIED YET." },
 	{ "DEFAULT COLORS BACK", "", "THE SCREENS USE THE", "SYSTEM'S OWN COLORS." },
 	{ "FONT APPLIED", "", "THE CHANNEL NAME NOW", "USES THIS FONT." },
+	{ "FONT APPLIED", "", "THE MENUS NOW USE", "THIS FONT." },
 };
 
 /* ---------------------------------------------------------------------------------------- the system's rule */
@@ -272,16 +279,30 @@ static void draw_none(void)
 	Print(9, "EXIT  LEAVE", COLOR_DIM);
 }
 
-/* A slot with a font in it: the built-in font (0) always, 1 and 2 when the radio's own check passes. */
-static bool font_ok(unsigned slot)
+enum { SLOT_OK = 0, SLOT_EMPTY, SLOT_TOO_BIG };
+
+/* What a row of the FONT screen is: the built-in font (0) is always usable; a slot needs a font, and for the menus it
+ * has to fit the radio's 6 x 8 cell. The built-in font's cell is the largest a menu row has. */
+static uint8_t slot_state(unsigned slot)
 {
 	char    name[17];
 	uint8_t w, h;
 
-	return slot == 0 || (s_fonts && s_t->font_info(slot, name, &w, &h));
+	if (slot == 0)
+		return SLOT_OK;
+	if (!s_fonts || !s_t->font_info(slot, name, &w, &h))
+		return SLOT_EMPTY;
+	if (s_ftarget == T_MENUS && (w > 6 || h > 8))
+		return SLOT_TOO_BIG;
+	return SLOT_OK;
 }
 
-/* The next row of the FONT screen that can be chosen: an empty slot is listed, and stepped over. */
+static bool font_ok(unsigned slot)
+{
+	return slot_state(slot) == SLOT_OK;
+}
+
+/* The next row of the FONT screen that can be chosen: an empty or too big slot is listed, and stepped over. */
 static uint8_t font_next(uint8_t from, int dir)
 {
 	uint8_t s = from;
@@ -294,10 +315,23 @@ static uint8_t font_next(uint8_t from, int dir)
 	return from;
 }
 
+/* NAME or MENUS: the selection goes to what that setting has now. */
+static void font_target(uint8_t t)
+{
+	unsigned active;
+
+	if (s_ftarget == t)
+		return;
+	s_ftarget = t;
+	active = t == T_MENUS ? (s_sysfonts ? s_t->sysfont_get() : 0) : s_t->font_get();
+	s_fontsel = (uint8_t)(active <= 2 && font_ok(active) ? active : 0);
+	s_dirty = true;
+}
+
 static void font_row(uint8_t slot, uint8_t y, bool sel)
 {
 	char     name[17], t[8], *o;
-	uint8_t  w = 0, h = 0;
+	uint8_t  w = 0, h = 0, st = slot_state(slot);
 	uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
 
 	ST7735S_FillRect(0, y, LCD_WIDTH, ROW_H, bg);   /* the row is cleared too, so a moved bar leaves nothing */
@@ -305,8 +339,8 @@ static void font_row(uint8_t slot, uint8_t y, bool sel)
 		UI_PrintPadded("BUILT-IN", 2, y, COLOR_TEXT, bg, 20);
 		return;
 	}
-	if (!font_ok(slot)) {
-		UI_PrintPadded("EMPTY", 2, y, COLOR_DIM, bg, 20);
+	if (st != SLOT_OK) {
+		UI_PrintPadded(st == SLOT_EMPTY ? "EMPTY" : "TOO BIG", 2, y, COLOR_DIM, bg, 20);
 		return;
 	}
 	s_t->font_info(slot, name, &w, &h);
@@ -332,12 +366,19 @@ static void draw_font(bool full)
 		return;
 	}
 	if (full)
-		Clear("FONT", "");
+		Clear(s_ftarget == T_MENUS ? "MENUS" : "NAME", "");   /* the title says what the choice is for */
+	if (!s_sysfonts && s_ftarget == T_MENUS) {                 /* revision 2: the name's font only */
+		Print(3, "NEEDS A NEWER SYSTEM", COLOR_TEXT);
+		Print(6, "UPDATE THE RADIO", COLOR_DIM);
+		Print(9, "4/6 CHOOSE NAME   EXIT BACK", COLOR_DIM);
+		return;
+	}
 	for (unsigned slot = 0; slot < 3; slot++)
 		font_row((uint8_t)slot, (uint8_t)(ROW_TOP + ROW_H * slot), slot == s_fontsel);
-	Print(5, "UP/DN   MOVE", COLOR_DIM);
-	Print(6, "MENU/2  USE", COLOR_DIM);
-	Print(7, "EXIT    BACK", COLOR_DIM);
+	Print(5, "4/6     NAME/MENUS", COLOR_DIM);
+	Print(6, "UP/DN   MOVE", COLOR_DIM);
+	Print(7, "MENU/2  USE", COLOR_DIM);
+	Print(8, "EXIT    BACK", COLOR_DIM);
 }
 
 /* ---------------------------------------------------------------------------------------- writing */
@@ -378,12 +419,15 @@ static void enter(void)
 {
 	const ThemeFeature_t *f1 = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 1);
 	const ThemeFeature_t *f2 = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 2);
+	const ThemeFeature_t *f3 = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 3);
 
-	/* revision 2 adds the channel name's font; a revision 1 system still gives the colors */
+	/* revision 2 adds the channel name's font, revision 3 the system font; a revision 1 system still gives the colors */
 	s_t = table_ok(f1) ? f1 : 0;
 	s_fonts = s_t && f2 && f2->size >= offsetof(ThemeFeature_t, font_info) + sizeof(f2->font_info);
+	s_sysfonts = s_fonts && f3 && f3->size >= offsetof(ThemeFeature_t, sysfont_set) + sizeof(f3->sysfont_set);
 	s_phase = P_LIST;
 	s_sel = s_pick = s_presel = s_msg = s_fontsel = 0;
+	s_ftarget = T_NAME;
 	s_dirty = s_clear = true;
 	s_confirm = false;
 	if (s_t)
@@ -446,9 +490,16 @@ static AppsResult_t key(KEY_Code_t k)
 	if (s_phase == P_FONT) {
 		if (!s_fonts)                 /* a system of revision 1: the screen says so, and nothing here writes */
 			return APPS_STAY;
-		if (k == KEY_ACT_MENU || d == 2) {
-			if (font_ok(s_fontsel)) {
-				s_msg = s_t->font_set(s_fontsel) ? M_FONT : M_BUSY;
+		if (d == 4 || d == 6) {       /* LEFT and RIGHT, as the palette's columns */
+			font_target(d == 6 ? T_MENUS : T_NAME);
+			s_clear = true;           /* the title says NAME or MENUS: drawn again whole */
+			s_dirty = true;
+		} else if (k == KEY_ACT_MENU || d == 2) {
+			if (s_ftarget == T_MENUS && !s_sysfonts) {
+				/* a revision 2 system: nothing to set here, and the screen says why */
+			} else if (font_ok(s_fontsel)) {
+				s_msg = (s_ftarget == T_MENUS ? s_t->sysfont_set(s_fontsel) : s_t->font_set(s_fontsel))
+				        ? (s_ftarget == T_MENUS ? M_SYSFONT : M_FONT) : M_BUSY;
 				s_phase = P_MSG;
 				s_clear = true;
 			}
@@ -496,6 +547,7 @@ static AppsResult_t key(KEY_Code_t k)
 		s_presel = 0;
 		s_clear = true;
 	} else if (d == 4) {
+		s_ftarget = T_NAME;           /* the FONT screen opens on the channel name's font */
 		if (s_fonts && !font_ok(s_fontsel))
 			s_fontsel = 0;
 		s_phase = P_FONT;
@@ -540,5 +592,5 @@ USER_APP("THEME", enter, key, tick, leave,
 	"1       PRESETS\n"
 	"2       APPLY\n"
 	"3       DEFAULTS\n"
-	"4       FONT OF THE NAME\n"
+	"4       FONTS: NAME, MENUS\n"
 	"EXIT    LEAVE");
