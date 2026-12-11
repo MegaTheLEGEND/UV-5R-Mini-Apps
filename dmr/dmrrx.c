@@ -519,29 +519,59 @@ static float equalize(float a, float m, const int8_t *want, int sign, float step
 	return err / 144.0f;
 }
 
-// slice the burst at end into s->bits and s->cach as if the levels were the right way up; returns the shift taken, quarter samples
-static void slice(uint32_t end, float a0, float m0, int q, const int8_t *want, int sign)
-{
-	float ba = a0, bm = m0;
+#define EQ_WINS 0.8f                 // the equalized reading is taken only when it is this much closer to the levels
 
-	gather(s->sym, end, q);                       // the instant is the sync's: fitting it to the burst misleads on a distorted signal
-	(void)fit(s->sym, &ba, &bm);
-	for (unsigned p = 0; p < PASSES; p++)
-		(void)equalize(ba, bm, want, sign, 1);
-	if (equalize(ba, bm, want, sign, LAST) < 0.5f)             // a burst that made sense: keep what was learned; noise: forget it
-		memcpy(s->good, s->w, sizeof s->w);
-	else
-		memcpy(s->w, s->good, sizeof s->w);
+static void decide(const float *x, float a, float m)       // 144 symbols into s->cach and s->bits
+{
 	for (unsigned i = 0; i < 144u; i++) {
-		int l = level(s->sym2[i]);
+		int l = level((x[i] - m) / a);
 		unsigned d = l == 3 ? 1u : l == 1 ? 0u : l == -1 ? 2u : 3u;      // +3 01, +1 00, -1 10, -3 11
 		uint8_t *to = i < 12u ? s->cach : s->bits;
 		unsigned k = i < 12u ? i : i - 12u;
 		put(to, 2u * k, (int)(d >> 1));
 		put(to, 2u * k + 1u, (int)(d & 1u));
 	}
+}
+
+// slice the burst at end into s->bits and s->cach as if the levels were the right way up, in one of two ways. As it is: the
+// instant that fits best. Equalized: at q, the sync's instant (on a distorted signal the fit misleads), then the equalizer.
+// The second only when it comes much closer: on a good signal in noise the first is the better one. Returns the shift taken.
+static int slice(uint32_t end, float a0, float m0, int q, const int8_t *want, int sign)
+{
+	float best = 1e30f, ba = a0, bm = m0, a = a0, m = m0, e;
+	int bq = 0;
+
+	for (int t = -4; t <= 4; t++) {
+		float ta = a0, tm = m0;
+		gather(s->sym2, end, t);
+		e = fit(s->sym2, &ta, &tm);
+		if (e < best) {
+			best = e;
+			ba = ta;
+			bm = tm;
+			bq = t;
+			for (unsigned i = 0; i < 144u; i++)
+				s->sym[i] = s->sym2[i];
+		}
+	}
+	decide(s->sym, ba, bm);
 	gDmr.dev = ba;
 	gDmr.mid = bm;
+	gather(s->sym, end, q);
+	(void)fit(s->sym, &a, &m);
+	for (unsigned p = 0; p < PASSES; p++)
+		(void)equalize(a, m, want, sign, 1);
+	e = equalize(a, m, want, sign, LAST);
+	if (e < 0.5f)                                  // a burst that made sense: keep what was learned; noise: forget it
+		memcpy(s->good, s->w, sizeof s->w);
+	else
+		memcpy(s->w, s->good, sizeof s->w);
+	if (e >= EQ_WINS * best / 132.0f)
+		return bq;
+	decide(s->sym2, 1.0f, 0.0f);                   // sym2 is already in levels
+	gDmr.dev = a;
+	gDmr.mid = m;
+	return 0;
 }
 
 static void turn_over(void)                          // the levels the other way up: each dibit's first bit
@@ -593,14 +623,15 @@ static void burst(unsigned t, uint32_t end, bool sync)
 	Track_t *k = &s->tr[t];
 	DmrSlot_t *o = &gDmr.t[t];
 	float a = sync ? (k->a < 0 ? -k->a : k->a) : k->ta, m = sync ? k->m : k->tm;
+	int q;
 	uint32_t next;
 
 	if (!sync && !o->voice) {                         // nothing due here but a sync
 		k->due = end + PERIOD;
 		return;
 	}
-	slice(end, a, m, k->q, sync ? s->pat[k->pat] : 0, k->a < 0 ? -1 : 1);
-	next = end + PERIOD;
+	q = slice(end, a, m, k->q, sync ? s->pat[k->pat] : 0, k->a < 0 ? -1 : 1);
+	next = end + PERIOD + (uint32_t)(q >= 2 ? 1 : q <= -2 ? -1 : 0);
 	k->due = next;
 	if (sync) {
 		k->seen = end;
