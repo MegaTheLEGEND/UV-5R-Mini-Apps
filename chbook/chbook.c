@@ -188,4 +188,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("CHANNELS", enter, key, tick, leave, false, false, "UP/DN   MOVE\n0-9     GO TO CHANNEL\nMENU    USE CHANNEL\nEXIT    LEAVE", 0);
+USER_APP_FULL("CHANNELS", enter, key, tick, leave, false, false, "UP/DN  MOVE\n0-9  GO TO CHANNEL\nMENU  USE CHANNEL\nEXIT  LEAVE", 0);
