@@ -49,6 +49,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
   "name": "CALC",
   "title": "Calc",
   "version": "1.0",
+  "author": "@octocat",
   "category": "Tools",
   "description": "A calculator with eight digits.",
   "source": "calc.c",
@@ -61,6 +62,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `name` | the name on the radio, the same as in `USER_APP` |
 | `title` | the name on the card |
 | `version` | raise it with every change: the page offers an update when it is higher than the radio's |
+| `author` | who made the app: one GitHub username with an `@`, as in a CODEOWNERS file, `"@octocat"`. The card links it to that profile (optional) |
 | `category` | Tools, Listen, Digital, Games, Bluetooth or Other |
 | `description` | the text on the card |
 | `source`, `picture` | the files. The folder, the source and the picture have the same name |
