@@ -20,7 +20,7 @@ extern "C" {                                             // the chip's header ha
 }
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "0.4"
+#define APP_VERSION "0.5"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "APP_ModeSay,gAppModeIdx,APP_Background"   // 1.0.12, and the mode and the big run slot (1.0.16, 1.0.18)
 

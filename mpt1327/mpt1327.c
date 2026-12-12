@@ -14,7 +14,7 @@
 #include "radio/radio.h"
 #include "mptdec.h"
 
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.2"
 
 #define FULL_WORDS 4u
 #define TAIL_MS    300u

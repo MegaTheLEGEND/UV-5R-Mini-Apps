@@ -8,5 +8,5 @@
   "id": 5,
   "source": "chbook.c",
   "picture": "chbook.png",
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+  "news": "The list scrolls with the selection, with no stray line under the frequency."
 }

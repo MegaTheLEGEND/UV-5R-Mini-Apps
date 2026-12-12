@@ -3,7 +3,7 @@
   "title": "DMR (experimental)",
   "version": "1.2",
   "category": "Listen",
-  "description": "Experimental: not yet tried on a radio. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
+  "description": "Experimental: not yet tried on a real DMR signal. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
   "sources": [
     "dmr.c",
     "dmrrx.c",
@@ -23,7 +23,7 @@
   ],
   "picture": "dmr.png",
   "needs": "APP_ModeSay",
-  "warning": "Experimental: tested on a PC and in an emulator only, never on a radio or a real DMR signal.",
-  "news": "Talker names, text messages, trunked systems",
+  "warning": "Experimental: on a radio it has only had a test signal, and played about half of it. Never tried on a real DMR signal.",
+  "news": "Reads signals whose low end is cut",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
 }
