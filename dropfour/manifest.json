@@ -1,0 +1,10 @@
+{
+  "name": "DROP FOUR",
+  "title": "Drop Four",
+  "version": "1.0",
+  "category": "Games",
+  "description": "Four in a row on a 7x6 board, against a minimax AI or a second player.",
+  "source": "dropfour.c",
+  "picture": "dropfour.png",
+  "quiet": true
+}
