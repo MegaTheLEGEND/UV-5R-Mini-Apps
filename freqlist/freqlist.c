@@ -99,4 +99,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("FREQ LIST", enter, key, tick, leave, false, false,
-	"UP/DN   CHOOSE\nMENU    TUNE THE VFO\nEXIT    LEAVE", 0);
+	"UP/DN  CHOOSE\nMENU  TUNE THE VFO\nEXIT  LEAVE", 0);

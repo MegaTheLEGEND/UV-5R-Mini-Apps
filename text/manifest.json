@@ -1,7 +1,7 @@
 {
   "name": "TEXT",
   "title": "Text messages",
-  "version": "1.7",
+  "version": "1.8",
   "category": "Digital",
   "description": "Text messages to other radios with this app, to UV-5R Minis with jakegarrett13-afk's mod, or to a UV-K5 with the UV_K5_playground messenger. Not tried on a radio yet.",
   "system": "1.0.22",

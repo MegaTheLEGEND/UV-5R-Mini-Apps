@@ -882,4 +882,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\nUP DN TUNE\n1     SCAN FOUND/SITES\n2     SWEEP 5 MHZ UP\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE\nNEEDS THE RX WIRE");
+            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");

@@ -39,5 +39,5 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("MORSE", enter, key, tick, CW_Close, false, false,
-	"PTT-A/B DIT/DAH\nUP/DN   TUNE\n4 6     KEYER SPEED\n"
-	"1 2 3   QSK/LOCAL/RX\n7 8     A/B/SWAP\n*       WATERFALL\nEXIT    LEAVE", CW_Busy);
+	"PADDLES ARE PTT A B\nUP/DN  TUNE\n4 6  KEYER SPEED\n"
+	"1 2 3  QSK LOCAL RX\n7 8  MODE AND SWAP\n*  WATERFALL\nEXIT  LEAVE", CW_Busy);
