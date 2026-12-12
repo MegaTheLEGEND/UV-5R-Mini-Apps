@@ -70,7 +70,19 @@ void C4FM_Lc(const uint8_t lc[9])
 		s_src = (uint32_t)lc[6] << 16 | (uint32_t)lc[7] << 8 | lc[8];
 	}
 }
-void C4FM_Es(const uint8_t es[12]) { s_enc = es[9] != 0x80u && es[9] != 0; }
+// These words are read without their Reed-Solomon correction, so one wrong bit looks like an algorithm: the same known one twice in a
+// row mutes, and "clear" (0x80) unmutes at once.
+static uint8_t  s_alg;
+void C4FM_Es(const uint8_t es[12])
+{
+	uint8_t a = es[9];
+
+	if (a == 0x80u || a == 0)
+		s_enc = false;
+	else if (a == s_alg && (a == 0x81u || a == 0x83u || a == 0x84u || a == 0x85u || a == 0x9Fu || a == 0xAAu))
+		s_enc = true;                                    // DES, 3DES, AES-256, AES-128, DES-XL, ADP
+	s_alg = a;
+}
 void C4FM_Voice(const uint8_t bits[18])
 {
 	static const char H[] = "0123456789ABCDEF";
@@ -143,8 +155,22 @@ static void listen(uint32_t f)                           // squelch open, the re
 	BK4819_WriteRegister(0x48, 0xB3B0);                  // the chip's own sound down (its DAC gain 0): the raw signal hardly heard,
 }                                                        // the decoded voice (the processor's DAC) over it; the wire still decodes
 
+// LISTENING decodes without a break: the wire and the decoder run on between the app's turns, and the screen is drawn a row
+// at a time beside them. (1.4 decoded a second, stopped, drew and began again, and lost the frames in between.)
+static bool     s_cont;
+static uint32_t s_vms;                                   // when the last voice frame was made into sound
+
+static void cont_stop(void)
+{
+	if (!s_cont)
+		return;
+	WIRE_Stop();
+	s_cont = false;
+}
+
 static void quiet(void)
 {
+	cont_stop();
 	if (!s_on)
 		return;
 	BK4819_WriteRegister(0x2B, s_keep2b);
@@ -207,6 +233,7 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 {
 	uint32_t t0 = ms();
 
+	cont_stop();
 	C4FM_Reset(s_rx);
 	if (!WIRE_Start(tap)) {
 		s_miss = 0xFFFFFFFFu;
@@ -221,6 +248,32 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 	C4FM_Poll();
 	s_miss = WIRE_Filled() + gC4fm.lost;
 	sound_end();
+}
+
+static void cont_run(void)                               // LISTENING, every turn of the app
+{
+	uint32_t made = s_nvoice;
+
+	if (!s_cont || s_freq != gVfo.freq) {
+		cont_stop();
+		listen(gVfo.freq);
+		C4FM_Reset(s_rx);
+		if (!WIRE_Start(tap)) {
+			s_miss = 0xFFFFFFFFu;
+			return;
+		}
+		s_cont = true;
+		s_vms = ms();
+	}
+	C4FM_Poll();
+	sound();
+	if (s_nvoice != made)
+		s_vms = ms();
+	else if (s_sound && s_vout == s_vin && s_pout == s_pin && ms() - s_vms > 500u && FMRX_PcmQueued() == 0u) {
+		FMRX_PcmStop();                                  // the call is over: the amplifier off
+		s_sound = false;
+	}
+	s_miss = WIRE_Filled() + gC4fm.lost;
 }
 
 // ---- finding P25 ----
@@ -388,7 +441,7 @@ static void follow_step(bool say)                        // a second on the cont
 // ---- the PC ----
 static void totals(void)
 {
-	char b[150], *o;
+	char b[320], *o;                                     // 22 words and numbers: counts that run on pass 150 characters
 
 	o = PutInt(Put(b, "@s syncs "), (int)gC4fm.syncs);
 	o = PutInt(Put(o, " nids "), (int)gC4fm.nids);
@@ -753,12 +806,6 @@ static void step(void)                                   // one piece of the wor
 	case 3:
 		follow_step(false);
 		return;
-	case 4:
-		if (!s_on || s_freq != gVfo.freq)
-			listen(gVfo.freq);
-		s_dbm = dbm();
-		decode_ms(1000);
-		return;
 	}
 }
 
@@ -770,8 +817,10 @@ static AppsResult_t tick(bool full)
 		Clear("P25", "RX ONLY");
 		s_row = 0;
 	}
+	if (s_mode == 4u && s_rx)
+		cont_run();
 	if (s_row >= 10u) {
-		if (s_mode && s_rx) {
+		if (s_mode && s_mode != 4u && s_rx) {
 			step();
 			s_row = 0;
 			return APPS_STAY;
@@ -780,6 +829,8 @@ static AppsResult_t tick(bool full)
 			return APPS_STAY;
 		s_next = gAppsUptimeMs + 500u;
 		s_row = 0;
+		if (s_mode == 4u)
+			s_dbm = dbm();
 	}
 	b[0] = 0;
 	switch (s_row) {

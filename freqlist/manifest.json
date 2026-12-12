@@ -8,5 +8,5 @@
   "id": 20,
   "source": "freqlist.c",
   "picture": "freqlist.png",
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+  "news": "Fixes a line of question marks under the frequency."
 }

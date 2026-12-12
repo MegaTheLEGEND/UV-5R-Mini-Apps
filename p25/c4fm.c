@@ -2,7 +2,8 @@
 //
 // C4FM_Feed: a two-stage moving sum, one of 25 samples kept (24 000 a second, 5 a symbol), into a ring. C4FM_Poll: a low pass, then
 // the sync of 24 symbols is looked for by correlation; it gives the timing, the size of a level and the middle, so there is nothing to
-// lock: each frame starts with one. After the published descriptions of TIA-102.BAAA; tests/c4fm_host.py in the firmware checks it.
+// lock: each frame starts with one; in a call, the next is also taken where it is due. A decision-feedback equalizer puts back
+// what a cut low end takes. After the published descriptions of TIA-102.BAAA; tests/c4fm_host.py in the firmware checks it.
 #include "c4fm.h"
 
 #ifdef __clang__                     // the radio: the processor's float unit (the stock firmware uses it too), not the library
@@ -10,6 +11,7 @@
 #endif
 
 void *memset(void *to, int v, __SIZE_TYPE__ n);
+void *memcpy(void *to, const void *from, __SIZE_TYPE__ n);
 
 C4fm_t gC4fm;
 
@@ -17,6 +19,8 @@ C4fm_t gC4fm;
 #define SPS   5u
 #define TAPS  15u
 #define HIST  128u                   // filtered samples kept, a power of two; the sync spans 116
+#define EQF   2u                     // the equalizer: symbols on each side of the one decided,
+#define EQB   3u                     // and how many decided ones it feeds back
 
 typedef struct {
 	volatile int16_t  ring[RING];
@@ -31,6 +35,10 @@ typedef struct {
 	uint32_t len, i, nb;             // bits of the frame, the next symbol, bits so far
 	float    a, m, err, frac;        // frac: the symbols' middle, in samples from sym_at (-1/2 to 1/2)
 	float    soft[98];
+	float    wf[2 * EQF + 1], wb[EQB], past[EQB];   // the equalizer's weights, and the last decisions
+	float    good[2 * EQF + 1 + EQB];             // the weights as they were after the last frame that made sense
+	uint8_t  fails;
+	uint32_t fly;                    // where the next frame's sync should end, 0: not known
 	uint8_t  bits[216];              // data bits of the frame, status symbols taken out
 	uint8_t  from[49][4];
 	uint16_t nac_old;
@@ -47,8 +55,11 @@ void C4FM_Reset(void *room)
 {
 	s = 0;
 	memset(&gC4fm, 0, sizeof gC4fm);
-	if (room)
+	if (room) {
 		memset(room, 0, sizeof(Rx_t));
+		((Rx_t *)room)->wf[EQF] = 1;                    // the equalizer starts by changing nothing
+		((Rx_t *)room)->good[EQF] = 1;
+	}
 	s = room;
 }
 
@@ -261,15 +272,76 @@ static void ldu(void)
 	}
 }
 
-static void symbol(float v)
+// The equalizer. A transmitter or receiver that cuts the low end (a voice path's high pass: a handheld sending P25 as sound, say)
+// leaves each symbol short of what the ones before it should have left behind. That can be put back from the decisions already made
+// (decision feedback). The weights learn from every frame's sync, which is known, and from the decisions after it (LMS); on a clean
+// signal they stay as they start.
+static float sample_at(uint32_t k)       // the filtered signal at symbol time k (and the fraction), in levels
+{
+	float w = at(k), u = at(s->frac < 0 ? k - 1u : k + 1u);
+
+	return (w + (u - w) * (s->frac < 0 ? -s->frac : s->frac) - s->m) / s->a;
+}
+
+static float equalize(uint32_t k, float *x)
+{
+	float v = 0;
+
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++) {
+		x[i] = sample_at(k + i * SPS - EQF * SPS);
+		v += s->wf[i] * x[i];
+	}
+	for (unsigned i = 0; i < EQB; i++)
+		v += s->wb[i] * s->past[i];
+	return v;
+}
+
+static void learn(const float *x, float v, float want, float mu)
+{
+	float n = 1.0f, g;
+
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++)
+		n += x[i] * x[i];
+	for (unsigned i = 0; i < EQB; i++)
+		n += s->past[i] * s->past[i];
+	g = mu * (want - v) / n;               // mu: faster on the sync, whose symbols are sure
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++)
+		s->wf[i] += g * x[i];
+	for (unsigned i = 0; i < EQB; i++)
+		s->wb[i] += g * s->past[i];
+	for (unsigned i = EQB - 1u; i; i--)
+		s->past[i] = s->past[i - 1u];
+	s->past[0] = want;
+}
+
+// after a frame's NID: keep what was learned if it was a frame, forget it if it was noise; three in a row: from the start
+static void keep(bool frame)
+{
+	if (frame) {
+		s->fails = 0;
+		memcpy(s->good, s->wf, sizeof s->wf);
+		memcpy(s->good + 2u * EQF + 1u, s->wb, sizeof s->wb);
+		return;
+	}
+	if (++s->fails >= 3u) {
+		memset(s->good, 0, sizeof s->good);
+		s->good[EQF] = 1;
+		s->fails = 0;
+	}
+	memcpy(s->wf, s->good, sizeof s->wf);
+	memcpy(s->wb, s->good + 2u * EQF + 1u, sizeof s->wb);
+}
+
+static void symbol(uint32_t k)
 {
 	unsigned d, sh = 6u - (s->nb & 7u);
-	float e;
+	float x[2u * EQF + 1u], v, e;
 
-	v = (v - s->m) / s->a;
+	v = equalize(k, x);
 	d = v >= 2.0f ? 1u : v >= 0 ? 0u : v >= -2.0f ? 2u : 3u;
 	e = v - LEVEL[d];
 	s->err += e < 0 ? -e : e;
+	learn(x, v, LEVEL[d], 0.05f);
 	if (s->i++ % 36u == 35u)
 		return;                                      // a status symbol
 	s->bits[s->nb >> 3] = (uint8_t)((s->bits[s->nb >> 3] & ~(3u << sh)) | d << sh);
@@ -278,9 +350,12 @@ static void symbol(float v)
 		if (!nid()) {
 			gC4fm.nid_bad++;
 			s->on = false;
+			s->fly = 0;
+			keep(false);
 			return;
 		}
 		gC4fm.nids++;
+		keep(true);
 		s->len = gC4fm.duid == P25_LDU1 || gC4fm.duid == P25_LDU2 ? 1680u : gC4fm.duid == P25_TSDU ? 112u + 3u * 196u : 112u;
 	} else if (s->nb > 112u && gC4fm.duid == P25_TSDU) {
 		unsigned k = (s->nb - 114u) / 2u % 98u;
@@ -299,9 +374,33 @@ static void symbol(float v)
 	if (s->nb >= s->len) {
 		gC4fm.eye = s->err / (float)(s->i - 24u);
 		s->on = false;
-		if (s->len == 1680u)
+		s->fly = 0;
+		if (s->len == 1680u) {
+			s->fly = s->sym_at + 25u * SPS;      // voice goes on without a gap: the next sync is due here
 			ldu();
+		}
 	}
+}
+
+static void start(uint32_t b_at)         // a frame, its sync ending at b_at
+{
+	float x[2u * EQF + 1u];
+
+	gC4fm.syncs++;
+	s->on = true;
+	gC4fm.dev = s->a;
+	gC4fm.off = s->m;
+	s->err = 0;
+	s->len = 9999;
+	s->nb = 48;                          // the sync's own bits are not looked at again
+	s->i = 24;
+	s->sym_at = b_at + SPS;
+	for (unsigned i = 0; i < EQB; i++)
+		s->past[i] = i < EQF ? (float)SYNC[EQF - 1u - i] : 0;
+	for (unsigned i = EQF; i < 24u - EQF; i++)          // learn from the sync: its symbols are known
+		learn(x, equalize(b_at - (23u - i) * SPS, x), (float)SYNC[i], 0.2f);
+	for (unsigned i = 0; i < EQB; i++)
+		s->past[i] = (float)SYNC[23u - i];
 }
 
 static void sample(int32_t in)
@@ -319,9 +418,8 @@ static void sample(int32_t in)
 	if (s->n < HIST)
 		return;
 	if (s->on) {
-		while (s->on && s->sym_at + 1u < s->n) {
-			float w = at(s->sym_at), u = at(s->frac < 0 ? s->sym_at - 1u : s->sym_at + 1u);
-			symbol(w + (u - w) * (s->frac < 0 ? -s->frac : s->frac));
+		while (s->on && s->sym_at + EQF * SPS + 1u < s->n) {
+			symbol(s->sym_at);
 			s->sym_at += SPS;
 		}
 		return;
@@ -329,7 +427,9 @@ static void sample(int32_t in)
 	r = sync_at(s->n - 1u, &a, &m);
 	if (s->best > 0 && s->n - 2u == s->b_at)
 		s->after = r;
-	if (r > 0.75f && r > s->best) {
+	// a lone sync may be a poor likeness (a cut low end bends it); one that comes before the next is due must be a good one,
+	// or a likeness inside the voice is taken for it and the real one is lost
+	if (r > (s->fly && s->n + 2u < s->fly ? 0.85f : 0.6f) && r > s->best) {
 		s->before = s->r1;
 		s->best = r;
 		s->b_at = s->n - 1u;
@@ -338,20 +438,17 @@ static void sample(int32_t in)
 	}
 	s->r1 = r;
 	if (s->best > 0 && s->n - 1u - s->b_at >= 3u) {     // past the peak: the frame
-		gC4fm.syncs++;
-		s->on = true;
 		f = s->before + s->after - 2.0f * s->best;      // the top of the parabola through the three
 		s->frac = f < 0 ? 0.5f * (s->before - s->after) / f : 0;
 		s->best = 0;
-		s->a = s->b_a;
-		s->m = s->b_m;
-		gC4fm.dev = s->a;
-		gC4fm.off = s->m;
-		s->err = 0;
-		s->len = 9999;
-		s->nb = 48;                                   // the sync's own bits are not looked at again
-		s->i = 24;
-		s->sym_at = s->b_at + SPS;
+		s->a = s->a != 0 && s->b_a * s->a > 0 ? s->a + 0.2f * (s->b_a - s->a) : s->b_a;   // follows the syncs slowly: the weights belong to it
+		s->m = s->m != 0 ? s->m + 0.2f * (s->b_m - s->m) : s->b_m;
+		s->fly = 0;
+		start(s->b_at);
+	} else if (s->fly && !s->best && s->n - 1u == s->fly + 3u) {   // none found where it was due: take it as there
+		uint32_t due = s->fly;
+		s->fly = 0;
+		start(due);
 	}
 }
 
