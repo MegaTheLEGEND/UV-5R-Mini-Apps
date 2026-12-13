@@ -28,7 +28,7 @@
 #include <stddef.h>
 #include "app/userapp.h"
 
-#define APP_VERSION "1.2"
+#define APP_VERSION "1.3"
 
 enum { P_LIST = 0, P_PICK, P_PRESET, P_FONT, P_MSG };
 enum { M_APPLIED = 0, M_DARK, M_BUSY, M_UNSAVED, M_RESET, M_FONT, M_SYSFONT };
