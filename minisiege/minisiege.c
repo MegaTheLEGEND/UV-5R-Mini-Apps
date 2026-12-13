@@ -374,9 +374,7 @@ static bool own_half(int s, int t)
 static int build_tower(int s, int t)    /* 0 ok, 1 gold, 2 blocked, 3 enemy land, 4 max */
 {
 	int i;
-	if (tl(t) != T_GRASS || tower_at(t) >= 0 || t == castle_tile(0) + 2 * MW + 2 || t == castle_tile(1) - MW - 1) {
-		if (tl(t) != T_GRASS || tower_at(t) >= 0) return 2;
-	}
+	if (tl(t) != T_GRASS || tower_at(t) >= 0) return 2;
 	if (t == 10 * MW + 3 || t == 2 * MW + 12) return 2;      /* keep the gates free */
 	if (!own_half(s, t)) return 3;
 	if (towers(s) >= 4) return 4;
@@ -959,7 +957,7 @@ static void minimap(int x0, int y0)
 
 static void draw_menu(void)
 {
-	static const char *const lab[5] = { "PLAY", "MAP", "FACTION", "DIFF", "HELP" };
+	static const char *const lab[5] = { "PLAY", "MAP", "FACT", "DIFF", "HELP" };
 	int i;
 	char b[24], *p;
 	minimap(48, 15);
