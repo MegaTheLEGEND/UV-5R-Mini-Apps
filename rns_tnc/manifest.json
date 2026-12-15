@@ -1,0 +1,13 @@
+{
+  "name": "RNS TNC",
+  "title": "RNS TNC",
+  "version": "0.2",
+  "author": "@elpiters666",
+  "category": "Digital",
+  "description": "A KISS modem for Reticulum: a PC or phone runs RNS (Sideband) and this app moves its packets over AFSK on the current channel. Connect the programming cable, tune the packet frequency, open the app. See host/ for the RNS interface module.",
+  "source": "rns_tnc.c",
+  "picture": "rns_tnc.png",
+  "system": "1.0.22",
+  "news": "First release: KISS modem for Reticulum, no flash writes.",
+  "warning": "Experimental, not tried on a radio. RX: BK4819 packet modem (1200/1800 or 1200/2400), not checked against Bell 202."
+}
