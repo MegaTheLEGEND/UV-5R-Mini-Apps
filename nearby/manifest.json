@@ -3,7 +3,7 @@
   "title": "Nearby repeaters",
   "version": "1.3",
   "category": "Listen",
-  "description": "Find nearby FM repeaters, check distance and score, then tune one or scan the list. Saved channels stay unchanged.",
+  "description": "Browse nearby FM repeaters by distance and score, tune one or scan the list. Pair with the [free Android companion](https://mini5r.repeater-scores.app/#phone), then put your phone away. Saved channels stay unchanged.",
   "author": "@jnicola",
   "picture": "nearby.png",
   "system": "1.0.25",
@@ -14,5 +14,5 @@
     "skip.c",
     "skip.h"
   ],
-  "warning": "Requires Bluetooth and the Android app at mini5r.repeater-scores.app."
+  "warning": "Requires Bluetooth and RS-NearRepeater for Android. [Download and setup](https://mini5r.repeater-scores.app/)."
 }

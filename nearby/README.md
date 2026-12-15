@@ -2,7 +2,9 @@
 
 Find and scan nearby FM repeaters without programming channels. Your Android phone uses its GPS and a cached repeater list. Once connected, you can put the phone away.
 
-<img src="nearby.png" width="192" alt="Four nearby repeaters with band, score badge and distance on the Mini">
+<img src="nearby.png" width="192" alt="Near Rptrs List mode with four sample repeaters, bands, score badges and distances in miles">
+
+The screenshot is rendered from the app’s List screen with sample repeater data.
 
 ## Pair once
 
