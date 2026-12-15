@@ -1,0 +1,18 @@
+{
+  "name": "NEAR RPTRS",
+  "title": "Nearby repeaters",
+  "version": "1.3",
+  "category": "Listen",
+  "description": "Find nearby FM repeaters, check distance and score, then tune one or scan the list. Saved channels stay unchanged.",
+  "author": "@jnicola",
+  "picture": "nearby.png",
+  "system": "1.0.25",
+  "sources": [
+    "nearby.c",
+    "nearby.h",
+    "protocol.c",
+    "skip.c",
+    "skip.h"
+  ],
+  "warning": "Requires Bluetooth and the Android app at mini5r.repeater-scores.app."
+}
