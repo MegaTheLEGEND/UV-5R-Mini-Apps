@@ -6,7 +6,7 @@
  *
  * Screen 1: ALL CHANNELS, then each zone ("3 HILLS 12"), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
  * MENU sets the zone and leaves, V/M opens screen 2, EXIT leaves with nothing changed. The bottom row is the key help
- * (MENU and EXIT), or a notice while there is one (a number being typed, the side on VFO).
+ * (MENU and EXIT), or a notice while there is one (a number being typed, the side on VFO). Numbers have two digits.
  * Screen 2: that zone's filled channels ("012 CITY RPTR", or the frequency when the channel has no name). MENU sets
  * the zone and leaves on that channel. EXIT goes back to the list.
  * A side that is on VFO is not set: MENU says so. A table the system has not taken makes set return false. */
@@ -224,7 +224,7 @@ static void row_text(char *b, unsigned zone, unsigned cur)
 
 	*p++ = zone == cur ? '*' : ' ';
 	*p++ = ' ';
-	*p++ = zone > 9 ? (char)('0' + zone / 10) : ' ';   /* two columns, so the names line up past 9 */
+	*p++ = (char)('0' + zone / 10);       /* two digits, as the menu's and the channels' numbers */
 	*p++ = (char)('0' + zone % 10);
 	*p++ = ' ';
 	p = name_of(zone, p);
