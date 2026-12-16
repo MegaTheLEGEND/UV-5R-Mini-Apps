@@ -66,13 +66,13 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `version` | raise it with every change: the page offers an update when it is higher than the radio's |
 | `author` | who made the app: one GitHub username with an `@`, as in a CODEOWNERS file, `"@octocat"`. The card links it to that profile (optional) |
 | `category` | Tools, Listen, Digital, Games, Bluetooth or Other |
-| `description` | the text on the card |
+| `description` | the text on the card; supports `[label](https://example.com/)` links on updated installers |
 | `source`, `picture` | the files. The folder, the source and the picture have the same name |
 | `sources` | instead of `source` for several files: a list, the one with `USER_APP` first (`"sources": ["big.cpp", "part.cpp", "part.hpp"]`) |
 | `news` | what this version brought, in a few words (optional) |
 | `needs` | a system function that an older system may not have (optional) |
 | `system` | the oldest system it installs on, "1.0.18" for example (optional). The site builds it only for that system and newer |
-| `warning` | a warning on the card (optional) |
+| `warning` | a warning on the card, with the same link format (optional) |
 | `quiet` | `true`: its keys leave dual watch alone, for games (optional) |
 | `id` | only for the apps that were part of the firmware once |
 
