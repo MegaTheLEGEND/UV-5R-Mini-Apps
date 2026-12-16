@@ -81,13 +81,16 @@ python3 tnc_probe.py --port /dev/ttyUSB0 --listen-only
 
 ## Status and bench plan
 
-Written against the documented firmware APIs (`app/userapp.h`, `app/serial.h`,
-`radio/radio.h`, `radio/fskrx.h`, `radio/ax25.h`). Verified so far:
+An app may only call the names the system links into it (`src/module/modules.def`):
+the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_REV)`
+(`app/serial.h`: claim/read/write/release) and transmit control from
+`radio/radio.h` (`RADIO_TxRefusal`, `RADIO_StartTx`, `RADIO_SendAfsk`,
+`RADIO_EndTx`), with the CRC computed locally. Verified so far:
 
 * `gcc -std=c11 -Wall -Wextra` clean against the firmware's own headers and
   host stubs (`tests/`, `tests/stubs/`, `src/`), on the current `main` and on
-  `v1.0.22`, the oldest system the app installs on (`APP_TxRefusal` and
-  `SerialFeature_t` appear there).
+  `v1.0.22`, the oldest system with the serial feature and `RADIO_TxRefusal`
+  in its `modules.def`.
 * Static RAM 384 B of the 1536 B an app gets (the frame buffer is 256 B).
 * The app renders with the firmware's own preview harness
   (`tests/extra_preview.c`, a stand-in LCD): title, `LINK`, the RX mode line,
@@ -97,6 +100,21 @@ Written against the documented firmware APIs (`app/userapp.h`, `app/serial.h`,
 * A host↔radio KISS round-trip simulation (`validation/kiss_simtest.py`:
   escape/FCS/param/flow-control edge cases) and the host interface with a fake
   serial port (`validation/uv5r_iface_simtest.py`) pass.
+* **End to end in the firmware's own emulator** (`validation/rns_tnc_emu.mjs`):
+  the app is built with the Apps page's wasm toolchain, installed on a
+  simulated external flash, opened with a key, and driven over the wired link
+  with exact bytes — so the whole shipped app runs, not a host stand-in. Checks:
+  KISS parameters reach the screen; a data frame goes on the air and the tone
+  pairs the transmitter is keyed with are read back and compared **bit for
+  bit** with payload + FCS + `TXDELAY` preamble flags; the host gets
+  `READY 0x01`; a frame injected at the BK4819's modem comes out of the KISS
+  port as the payload with the FCS stripped; one frame in flight, the 224/225 B
+  MTU edge, `EXIT`, a frequency outside the amateur bands (denied with the
+  reason on the screen and READY, so the host never stalls) and a CHIRP hello
+  taking the cable mid-session all behave as described above. The harness needs
+  two things from `emu/boot_chain.py`: a `SYSTEM_Raw` clock (without it
+  `RADIO_SendAfsk`'s pacing loop never ends) and the `#tone` line, so it skips
+  itself on an emulator without them.
 
 **Not hardware-tested yet.** Bench sequence:
 
@@ -105,17 +123,23 @@ Written against the documented firmware APIs (`app/userapp.h`, `app/serial.h`,
 3. RX check: Bell 202 from a reference TNC vs the BK4819 modem modes
    (1200/1800 and 1200/2400) — the modem's tone pair is not exactly Bell 202;
    this is the main open risk.
-4. Max-size frame (~2 s on air) and the cable TX gate: the core refuses an
-   app's own TX while the cable is in use (`APP_TxRefusal` → `SERIALGUARD`,
-   40 ms of quiet after the last cable byte, `app/serialguard.c:66-70`). The
-   app waits it out before keying; bench-verify the added latency per frame.
+4. Max-size frame (~2 s on air) and the cable: the app keys the radio itself
+   (`RADIO_StartTx` runs the radio's own checks — band, TX lock, calibration,
+   AM/USB, air band) and waits 40 ms of cable quiet before each frame; a CHIRP
+   hello ends the serial session at once and programming takes over. The core's
+   own cable interlock (`APP_TxRefusal` → `SERIALGUARD`) is internal to `app.c`
+   and not part of what a module may call, so bench-verify that the two agree
+   on a real radio: programming must always win, and a KISS session must keep
+   transmitting.
 
 ## Notes for the maintainer
 
 * No `manifest.json` `id`: the app was never part of the firmware, so the page
   gives it one from 30 up.
-* `system: 1.0.22` is the oldest system with the serial feature table and
-  `APP_TxRefusal`; the app compiles against those headers, and not against
-  1.0.20's.
-* If the cable TX interlock cannot be relaxed for claimed serial sessions, a
-  Bluetooth-serial variant (like BT SERIAL) would sidestep it entirely.
+* `system: 1.0.22` is the oldest system with the serial feature table
+  (`SYS_FEATURE_SERIAL`) and `RADIO_TxRefusal` in `modules.def`; the app
+  compiles against those headers, and not against 1.0.20's.
+* If the core's cable interlock turns out to block an app's own TX on a real
+  radio (it does not in the emulator: the session claims the cable and the app
+  keys the radio), a Bluetooth-serial variant (like BT SERIAL) would sidestep
+  it entirely.
