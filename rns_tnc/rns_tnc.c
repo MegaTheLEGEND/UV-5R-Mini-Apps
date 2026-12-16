@@ -2,15 +2,15 @@
  * light: MegaTheLEGEND/UV-5R-Mini-Apps issue #16 ("[PROPOSAL] RNS-TNC app").
  *
  * A PC or phone runs RNS (Sideband) and speaks standard KISS over the programming
- * cable (app/serial.h: 115200 8N1, SERIAL_RING bytes of buffering). This app moves
- * frames between that cable and the air:
+ * cable (app/serial.h: 115200 8N1, the SerialFeature_t session, SERIAL_RING bytes
+ * of buffering). This app moves frames between that cable and the air:
  *
- *   TX   KISS data frame -> CRC-16 FCS appended (AX25_Fcs) -> APP_TxRefusal gate
- *        (cable guard, update, battery, key lock) -> CSMA (RADIO_Carrier +
- *        persistence/slottime) -> RADIO_SendAfsk (Bell 202 1200/2200 through the
- *        BK4819 tone generator, like APRS).
+ *   TX   KISS data frame -> CRC-16 FCS appended (local ax25_fcs) -> 40 ms quiet
+ *        on the cable -> CSMA (RADIO_Carrier + persistence/slottime) ->
+ *        RADIO_TxRefusal gate -> RADIO_StartTx + RADIO_SendAfsk (Bell 202
+ *        1200/2200 through the BK4819 tone generator, like APRS) + RADIO_EndTx.
  *   RX   FSKRX_Poll (the BK4819 packet modem, FCS already checked) ->
- *        KISS-escaped -> SERIAL_Write to the host.
+ *        KISS-escaped -> SerialFeature write to the host.
  *
  * Design notes:
  *   - Frames ride raw (no AX.25 header): AX25_RxBit validates only the HDLC
@@ -21,6 +21,14 @@
  *     headroom: the KISS payload is capped at PAYLOAD_MAX (224 B), air frame
  *     <= 226 B. The host's interface declares RNS MTU 224 (RNS's absolute
  *     minimum is 219, Reticulum.py:93).
+ *   - The app API does not export the core's SERIAL_* functions, AX25_Fcs or
+ *     APP_TxRefusal (only names in src/module/modules.def are linked into an
+ *     app): the cable is the SerialFeature_t table (SYS_FEATURE_SERIAL), the
+ *     FCS is local, and the radio's own refusal is RADIO_TxRefusal()/
+ *     RADIO_StartTx(). SERIALGUARD's 40 ms quiet after the last cable byte is
+ *     waited by the app itself; programming/update still take the cable first
+ *     (the serial claim ends), and a refused key is counted in DEN and
+ *     answered with READY so the host never stalls.
  *   - Nothing is written to flash while the modem runs: the 1-byte RX-mode
  *     setting is stored only when the user changes it. TXDELAY/P/SLOTTIME/
  *     TXTAIL arrive from the host as KISS commands at connect time, like on
@@ -30,13 +38,10 @@
  *     frame has been transmitted or dropped, so the ring never overflows as
  *     long as the host paces its writes (the reference interface in host/
  *     sends <= 192 bytes per 20 ms).
- *   - The core refuses an app's own transmission while the cable is in use
- *     (APP_TxRefusal -> SERIALGUARD: 40 ms of quiet after the last cable byte,
- *     app/serialguard.h). The app waits it out before keying, so TX starts
- *     only on a quiet cable. Foreground only: a background app has no serial
- *     session, so the modem runs while the app is open. Tune the radio to an
- *     amateur packet frequency first; the app uses the current VFO. leave()
- *     shuts the modem down and background ticks do nothing (see s_open).
+ *   - Foreground only: a background app has no serial session, so the modem
+ *     runs while the app is open. Tune the radio to an amateur packet
+ *     frequency first; the app uses the current VFO. leave() shuts the modem
+ *     down and background ticks do nothing (see s_open).
  */
 
 #include "app/userapp.h"
@@ -97,10 +102,34 @@ static uint8_t  s_cmd, s_param;
 static uint16_t s_pos;
 
 /* link and counters */
+static const SerialFeature_t *s_ser;     /* system's serial session, 0 when absent */
+static const char *s_why;                /* why the last frame was refused, on the screen */
 static bool     s_open, s_claimed, s_redraw;
+static uint32_t s_last_rx;               /* gAppsUptimeMs of the last cable byte seen */
 static uint32_t s_rx, s_in, s_airframes, s_drops, s_denied, s_wfail;
 
 /* --------------------------------------------------------------- helpers */
+static const SerialFeature_t *serial(void)
+{
+    const SerialFeature_t *f = (const SerialFeature_t *)SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_REV);
+    const uint16_t need = (uint16_t)(offsetof(SerialFeature_t, release) + sizeof(f->release));
+
+    return f && f->size >= need ? f : 0;
+}
+
+/* CRC-16/X.25, low byte first on the air: the core's AX25_Fcs is not in the
+ * app API, and AX25_RxBit accepts any >= AX25_MIN_FRAME payload with this FCS. */
+static uint16_t ax25_fcs(const uint8_t *p, unsigned n)
+{
+    uint16_t crc = 0xFFFFu;
+
+    while (n--) {
+        crc ^= *p++;
+        for (int k = 0; k < 8; k++)
+            crc = (crc & 1u) ? (uint16_t)((crc >> 1) ^ 0x8408u) : (uint16_t)(crc >> 1);
+    }
+    return (uint16_t)~crc;
+}
 static char *put_str(char *o, const char *s)
 {
     while (*s)
@@ -130,7 +159,7 @@ static const StorageFeature_t *store(void)
 /* --------------------------------------------------------- KISS to host */
 static void out_write(const uint8_t *b, unsigned n)
 {
-    if (SERIAL_Write(b, (uint16_t)n) != n)
+    if (!s_ser || s_ser->write(b, (uint16_t)n) != n)
         s_wfail++;
 }
 
@@ -174,13 +203,29 @@ static void air_send(void)
         pre = 8u;
     if (pre > PRE_MAX)
         pre = PRE_MAX;
+    s_why = RADIO_TxRefusal();           /* band/TX lock/calibration/RX mode */
+    if (s_why) {                         /* refuse this frame, keep the host moving */
+        s_air = false;
+        s_denied++;
+        kiss_ready();
+        s_redraw = true;
+        return;
+    }
     FSKRX_Stop();                        /* half duplex: modem off while we transmit */
-    ok = RADIO_SendAfsk(s_frame, s_len, pre);
+    ok = RADIO_StartTx();
+    if (ok) {
+        ok = RADIO_SendAfsk(s_frame, s_len, pre);
+        if (!ok)
+            s_why = "SEND FAIL";
+        RADIO_EndTx();
+    } else
+        s_why = "START REFUSED";
     FSKRX_Start(s_rxmode);
     s_air = false;
-    if (ok)
+    if (ok) {
         s_airframes++;
-    else
+        s_why = 0;
+    } else
         s_denied++;
     kiss_ready();                        /* the host may send the next frame */
     s_redraw = true;
@@ -191,8 +236,8 @@ static void csma(void)
     uint32_t now = gAppsUptimeMs;
     if ((int32_t)(now - s_next_check) < 0)
         return;
-    if (APP_TxRefusal() != APP_TX_OK) {  /* cable guard (40 ms of quiet), update,
-                                          * battery, key lock: wait them out */
+    if ((uint32_t)(now - s_last_rx) < 40u) {  /* SERIALGUARD's 40 ms quiet: wait
+                                                * out cable traffic before keying */
         s_next_check = now + 20u;
         return;
     }
@@ -229,10 +274,11 @@ static void frame_end(void)
     if (s_skip || s_over || s_pos == 0u) {
         s_drops++;
         kiss_ready();                    /* never leave the host waiting on a drop */
+        s_redraw = true;
         return;
     }
     {
-        uint16_t f = AX25_Fcs(s_frame, s_pos);
+        uint16_t f = ax25_fcs(s_frame, s_pos);
         s_frame[s_pos++] = (uint8_t)f;
         s_frame[s_pos++] = (uint8_t)(f >> 8u);
     }
@@ -292,7 +338,7 @@ static void draw(void)
 {
     char b[24];
     char *o;
-    Clear("RNS TNC", s_claimed ? "LINK" : "NO LINK");
+    Clear("RNS TNC", !s_ser ? "NO SERIAL" : s_claimed ? "LINK" : "NO LINK");
 
     o = put_str(b, MODE_NAME[s_rxmode & 1u]);
     Print(1, b, C_WHITE);
@@ -331,6 +377,8 @@ static void draw(void)
     o = put_str(b, "WFAIL ");
     o = put_u32(o, s_wfail, 5);
     Print(8, b, s_wfail ? C_RED : C_GRAY);
+
+    Print(9, s_why ? s_why : "", s_why ? C_RED : C_GRAY);
 }
 
 /* ------------------------------------------------------------ app hooks */
@@ -360,10 +408,13 @@ static void enter(void)
     s_drops = 0;
     s_denied = 0;
     s_wfail = 0;
+    s_why = 0;
     s_rxmode = 0;
     if (st && st->load(MODE_KEY, &m, 1) == 1)
         s_rxmode = m & 1u;
-    s_claimed = SERIAL_Claim();
+    s_ser = serial();
+    s_last_rx = gAppsUptimeMs - 40u;     /* quiet before the first frame */
+    s_claimed = s_ser && s_ser->claim();
     FSKRX_Start(s_rxmode);
     s_redraw = true;
 }
@@ -373,7 +424,10 @@ static void leave(void)
     /* the app may keep ticking in the background: stay inert and give the
      * radio back (a background app has no serial session anyway) */
     s_open = false;
-    SERIAL_Release();
+    if (s_ser)
+        s_ser->release();
+    s_ser = 0;
+    s_claimed = false;
     FSKRX_Stop();
 }
 
@@ -421,14 +475,15 @@ static AppsResult_t tick(bool full)
         s_redraw = false;
     }
     if (!s_claimed)
-        s_claimed = SERIAL_Claim();      /* e.g. a programming session just ended */
+        s_claimed = s_ser && s_ser->claim();   /* e.g. after a busy link clears */
     if (!s_claimed)
         return APPS_STAY;
 
     for (round = 0; round < DRAIN_MAX; round++) {
-        uint16_t n = SERIAL_Read(rb, (uint16_t)sizeof rb), i;
+        uint16_t n = s_ser->read(rb, (uint16_t)sizeof rb), i;
         if (n == 0u)
             break;
+        s_last_rx = gAppsUptimeMs;
         for (i = 0; i < n; i++)
             kiss_byte(rb[i]);
     }
