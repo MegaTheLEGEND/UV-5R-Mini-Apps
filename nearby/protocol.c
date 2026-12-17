@@ -3,6 +3,7 @@
  * Native scan timing / skip algorithms: Open-UV5R-Mini contributors.
  * See LICENSE-Open-UV5R-Mini.md (MIT + Commons Clause + credit condition). */
 #include "nearby.h"
+#include <stddef.h>
 #include "skip.h"
 #include "app/scratch.h"
 #include "app/btpair.h"
@@ -19,7 +20,7 @@
 typedef struct {
  uint32_t freq;
  uint16_t tone;
- uint8_t selected,names,count,mode,squelch,tags,bars;
+ uint8_t selected,names,count,mode,squelch,tags,bars,position;
  bool valid;
  char footer[22];
 } RadioView;
@@ -37,9 +38,10 @@ typedef struct {
  int8_t direction;
  uint8_t resume,skip_minutes,cal[64];
  uint16_t noise,dwell;
- uint32_t elapsed,quiet,paint,notice_until,awake;
+ uint32_t elapsed,quiet,paint,progress_paint,notice_until,awake;
  char notice[22];
  RadioView shown;
+ uint8_t backup[4u+NEARBY_MAX*40u]; /* temporary packed snapshot in borrowed scratch */
 } Work;
 static Work *lease;
 /* Receive callbacks may run while another app has the shared static RAM. */
@@ -105,12 +107,75 @@ typedef struct {
 } Backup;
 _Static_assert(sizeof(Backup)<=APPDATA_MAX,"offline backup exceeds app storage");
 static const StorageFeature_t *storage(void){
- const StorageFeature_t *store=SYS_Feature(SYS_FEATURE_STORE,APPDATA_FEATURE_REV);
- return store&&store->size>=sizeof *store?store:0;
+ const StorageFeature_t *store=SYS_Feature(SYS_FEATURE_STORE,1);
+ return store&&store->size>=offsetof(StorageFeature_t,save)+sizeof store->save?store:0;
+}
+#define SAVED_FULL_KEY 0x52530264u
+/* Revision 2's appended member, also when the builder supplies older headers. */
+typedef struct {
+ uint16_t size,rev;
+ uint32_t (*load)(uint32_t,void *,uint32_t);
+ uint32_t (*save)(uint32_t,const void *,uint32_t);
+ uint32_t (*capacity)(void);
+} NearbyStorageV2;
+static unsigned store_capacity(const StorageFeature_t *store){
+ const NearbyStorageV2 *v2=(const NearbyStorageV2 *)store;
+ return store->rev>=2&&store->size>=sizeof *v2?v2->capacity():256u;
+}
+/* Eight ASCII characters fit exactly in seven bytes. Names contain 16 and
+ * badges eight, including zero padding. Every accepted character is 7-bit. */
+static void pack_text(uint8_t *out,const uint8_t *in,unsigned n){
+ unsigned bits=0,acc=0;
+ for(unsigned i=0;i<n;i++){
+  acc|=(unsigned)in[i]<<bits;bits+=7;
+  if(bits>=8){*out++=(uint8_t)acc;acc>>=8;bits-=8;}
+ }
+}
+static void unpack_text(uint8_t *out,const uint8_t *in,unsigned n){
+ unsigned bits=0,acc=0;
+ for(unsigned i=0;i<n;i++){
+  if(bits<7){acc|=(unsigned)*in++<<bits;bits+=8;}
+  out[i]=(uint8_t)(acc&127u);acc>>=7;bits-=7;
+ }
+}
+static void unpack_record(NearbyRecord_t *r,const uint8_t *p){
+ memcpy(r,p,18);unpack_text((uint8_t *)r->name,p+18,16);
+ r->reserved[0]=p[32];r->reserved[1]=0;
+}
+static bool load_full(const StorageFeature_t *store){
+ unsigned len=store->load(SAVED_FULL_KEY,w->backup,sizeof w->backup);
+ uint8_t *b=w->backup;unsigned count=b[0];
+ if(len<4||b[3]!=1||!count||count>NEARBY_MAX||len!=4u+count*40u||
+    b[2]>1||(b[1]!=12&&b[1]!=16))return false;
+ /* Validate everything before replacing the live cache. */
+ for(unsigned i=0;i<count;i++){
+  NearbyRecord_t r;uint8_t badge[8];const uint8_t *p=b+4+i*40u;
+  unpack_record(&r,p);if(!valid(&r))return false;
+  unpack_text(badge,p+33,8);
+  for(unsigned j=0;j<8;j++)if(badge[j]&&(badge[j]<32||badge[j]>126))return false;
+ }
+ for(unsigned i=0;i<count;i++){
+  NearbyRecord_t r;const uint8_t *p=b+4+i*40u;unpack_record(&r,p);
+  memcpy(w->cache+i*36u,&r,36);
+  unpack_text(w->cache+NEARBY_MAX*36u+i*8u,p+33,8);
+ }
+ w->expected=(uint8_t)count;w->info.names=b[1];w->info.units=b[2];
+ w->hash=snapshot_hash();w->info.saved=true;publish();return true;
 }
 static void save_list(void){
  const StorageFeature_t *store=storage();
  if(!store){w->dirty=false;return;}
+ unsigned length=4u+w->expected*40u;
+ if(store->rev>=2&&store_capacity(store)>=length){
+  uint8_t *b=w->backup;b[0]=w->expected;b[1]=w->info.names;b[2]=w->info.units;b[3]=1;
+  for(unsigned i=0;i<w->expected;i++){
+   const uint8_t *r=w->cache+i*36u;uint8_t *p=b+4+i*40u;
+   memcpy(p,r,18);pack_text(p+18,r+18,16);p[32]=r[34];
+   pack_text(p+33,w->cache+NEARBY_MAX*36u+i*8u,8);
+  }
+  w->dirty=store->save(SAVED_FULL_KEY,b,length)!=length;
+  w->last_request=gAppsUptimeMs;return;
+ }
  Backup backup={0};
  backup.count=w->expected>SAVED_MAX?SAVED_MAX:w->expected;
  backup.names=w->info.names;backup.units=w->info.units;
@@ -122,6 +187,7 @@ static void save_list(void){
 static bool load_list(void){
  const StorageFeature_t *store=storage();
  Backup backup;
+ if(store&&load_full(store))return true;
  if(!store||store->load(SAVED_KEY,&backup,sizeof backup)!=sizeof backup||
     !backup.count||backup.count>SAVED_MAX||backup.units>1||(backup.names!=12&&backup.names!=16))return false;
  for(unsigned index=0;index<backup.count;index++)if(!valid(&backup.rows[index]))return false;
@@ -374,9 +440,30 @@ void NEARBY_RadioKey(KEY_Code_t key){
  }
 
 }
+/* List position, rather than a timer animation: wraps and direction changes
+ * follow the scanner, and a held signal leaves progress stationary. */
+static void draw_progress(bool full){
+ RadioView *v=&w->shown;
+ unsigned position=w->info.selected+1u,count=w->info.count;
+ unsigned blocks=count?(position*10u+count-1u)/count:0;
+ unsigned previous=v->count?(v->position*10u+v->count-1u)/v->count:0;
+ for(unsigned i=0;i<10;i++)if(full||(i<blocks)!=(i<previous))
+  ST7735S_FillRect((uint8_t)(4+6*i),111,5,4,i<blocks?COLOR_INFO:COLOR_BAR);
+ if(full||position!=v->position||count!=v->count){
+  char b[10];char *end=PutInt(Put(PutInt(b,position)," / "),count);
+  if(!full)ST7735S_FillRect(70,108,54,8,COLOR_BG);
+  UI_PrintString(b,(uint8_t)(124-(end-b)*6),108,COLOR_INFO,COLOR_BG,1);
+ }
+ v->position=(uint8_t)position;v->count=(uint8_t)count;
+ w->progress_paint=gAppsUptimeMs;
+}
 void NEARBY_RadioDraw(bool full){
  if(!w||!w->info.active)return;
- if(!full&&gAppsUptimeMs-w->paint<(w->running?400u:120u))return;
+ full|=!w->shown.valid;
+ if(!full&&gAppsUptimeMs-w->paint<(w->running?400u:120u)){
+  if(w->running&&gAppsUptimeMs-w->progress_paint>=80u)draw_progress(false);
+  return;
+ }
  w->paint=gAppsUptimeMs;
  char b[40],n[17];NearbyRecord_t r;if(!NEARBY_Read(w->info.selected,&r))return;
  RadioView *v=&w->shown;
@@ -410,14 +497,11 @@ void NEARBY_RadioDraw(bool full){
   if(!full)ST7735S_FillRect(4,87,78,8,COLOR_BG);
   TONE_Format(b,r.tx_tone);UI_PrintString(b,4,87,COLOR_INFO,COLOR_BG,1);
  }
- if(full||v->selected!=w->info.selected||v->count!=w->info.count){
-  if(!full)ST7735S_FillRect(85,87,43,8,COLOR_BG);
-  PutInt(Put(PutInt(b,w->info.selected+1),"/"),w->info.count);UI_PrintString(b,85,87,COLOR_INFO,COLOR_BG,1);
- }
  unsigned rssi=RADIO_Rssi();
  unsigned bars=w->probe?0:rssi>140?7:rssi<56?0:(rssi-56)/12;
  for(unsigned i=0;i<7;i++)if(full||(i<bars)!=(i<v->bars))
   ST7735S_FillRect((uint8_t)(5+17*i),103,14,5,i<bars?COLOR_RX:COLOR_BAR);
+ draw_progress(full);
  if(full)ST7735S_FillRect(0,117,128,1,COLOR_BAR);
  const char *bottom=w->running?"MENU stop  0 skip":"MENU scan  EXIT back";
  if((int32_t)(w->notice_until-gAppsUptimeMs)>0)bottom=w->notice;
@@ -428,7 +512,7 @@ void NEARBY_RadioDraw(bool full){
   Put(v->footer,bottom);
  }
  v->freq=freq;v->tone=r.tx_tone;v->selected=w->info.selected;v->names=w->info.names;
- v->count=w->info.count;v->mode=mode;v->squelch=gVfo.squelch;v->tags=tags;v->bars=(uint8_t)bars;v->valid=true;
+ v->mode=mode;v->squelch=gVfo.squelch;v->tags=tags;v->bars=(uint8_t)bars;v->valid=true;
 }
 static void background(bool run){
  if(!lease)return;
