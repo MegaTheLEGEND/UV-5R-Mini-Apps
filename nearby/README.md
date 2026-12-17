@@ -15,12 +15,14 @@ The screenshot is rendered from the app’s List screen with sample repeater dat
 ## On the radio
 
 - **List** shows distance, band and score. Press **MENU** for details, then **MENU** again to tune. **EXIT** returns to the list.
-- **Scan** checks the nearest 40 matches by default. **MENU** stops or resumes. **0** skips temporarily and **1** clears skips.
+- **Scan** checks the nearest 40 matches by default. Ten blocks and an `X / Y` counter below the signal meter show the current list position, holding still while paused or receiving. **MENU** stops or resumes. **0** skips temporarily and **1** clears skips.
 - **Settings** lets you change the count, minimum score, name length and distance units or refresh the list. Choose distance or score sorting on the phone.
 
 Both PTT buttons use the current repeater when tuned or scanning. PTT is disabled while browsing. Saved channels stay unchanged.
 
-**Offline** uses the last known distances. The full list stays available while cached. With app storage, up to five entries survive a restart.
+**Offline** uses the last known distances. With Open UV-5R Mini 1.0.26 or compatible expanded-storage firmware, app version 1.4 saves the complete list of up to 100 repeaters across restarts. Names, frequencies, tones, badges, scores, distances and bearings are preserved. Older firmware keeps the five-entry backup. Existing five-entry backups still load after upgrading.
+
+Open List or Scan with the companion connected to refresh the saved list. After downgrading to older firmware, reconnect the phone to replace a full-list backup that the older firmware cannot read.
 
 ## Credits
 
@@ -31,7 +33,11 @@ Repeater data courtesy of [RepeaterBook](https://www.repeaterbook.com/). Scores 
 <details>
 <summary>Developer notes</summary>
 
-Uses the existing Bluetooth, background and storage APIs. The app borrows 4,836 bytes of scratch space and uses 20 bytes of shared static memory. It stores a 224-byte backup only when the list changes.
+Uses the existing Bluetooth, background and storage APIs. The app borrows 8,848 bytes of scratch space and uses 20 bytes of shared static memory. Storage revision 2 is detected at runtime through its revision and table size, and its capacity is checked before saving. A lossless packed record uses 40 bytes per repeater plus a four-byte header, at most 4,004 bytes. Older firmware still uses the 224-byte, five-entry format.
+
+Complete list transfers save once; unchanged cache replies do not write. Failed saves retry after the existing interval. Writes use only the firmware’s per-app storage API and its existing sectors. No new permanent firmware RAM or channel-name extension is required. Progress refreshes every 80 ms, independently of the slower frequency and signal display updates.
+
+Sanitizer tests cover every list size from 1 to 100, exact 16-character names and badges, restart loading, offline tuning, corrupt records, save failures and scan-progress timing. Maximum-count persistence and save-latency/audio checks on hardware remain separate from these host tests.
 
 From the `nearby` directory on Linux with GCC, run `python3 tests/run.py /path/to/Open-UV5R-Mini` for the sanitizer tests.
 
