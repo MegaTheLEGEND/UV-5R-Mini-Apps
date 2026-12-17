@@ -4,7 +4,7 @@
  * It works on the selected side, as the main screen does (APP_* in app/apps.h), so the receiver, squelch and audio
  * are as usual and PTT transmits on what it shows; the screen stays while transmitting.
  *
- * Keys: = the monitor (the squelch open while it is down); UP/DOWN the next channel (a frequency step in VFO mode); three digits a channel number; V/M channel or VFO
+ * Keys: = the monitor (the squelch open while it is down); UP/DOWN the next channel (a frequency step in VFO mode); three digits a channel number (in VFO mode a frequency: MHz, * for the point, MENU or a pause sets it); V/M channel or VFO
  * mode; MENU the app's own short menu; EXIT drops typed digits, else leaves (as the home screen it stays).
  *
  * The menu lists what its owner chose: settings, SCAN and LOCK KEYS. V/M in it opens the list to choose from. It has
@@ -47,6 +47,9 @@ static uint16_t th(unsigned role) { return s_theme ? s_theme->get(role) : s_defa
 
 static char     s_big[14], s_small[14];
 static int      s_typed, s_typed_n, s_state = -1;
+static char     s_fe[8];                 /* VFO mode: digits typed, the MHz then the decimals (10 Hz) */
+static uint8_t  s_fe_n, s_fe_dot;        /* how many; how many are the MHz (0: three) */
+static uint16_t s_fe_ms;                 /* since the last digit */
 static uint16_t s_look_ms;
 static bool     s_draw, s_full;
 
@@ -298,6 +301,31 @@ static AppsResult_t menu_key(KEY_Code_t k)
 	return APPS_STAY;
 }
 
+/* A frequency typed in VFO mode, as the stock screen takes it: three digits of MHz (or fewer, then * for the point),
+ * then up to five decimals. It is set at eight digits, on MENU, or after a pause once three decimals are in. */
+static void fe_clear(void) { s_fe_n = s_fe_dot = 0; s_fe_ms = 0; }
+
+static void fe_set(void)
+{
+	uint32_t f = 0;
+
+	for (unsigned i = 0; i < (s_fe_dot ? s_fe_dot : 3u) + 5u; i++)
+		f = f * 10u + (i < s_fe_n ? (uint32_t)(s_fe[i] - '0') : 0u);
+	fe_clear();
+	if (!APP_TuneFreq(f))
+		RADIO_Beep(400, 120);
+}
+
+static void fe_digit(int d)
+{
+	unsigned mhz = s_fe_dot ? s_fe_dot : 3u;
+
+	s_fe[s_fe_n++] = (char)('0' + d);
+	s_fe_ms = 0;
+	if (s_fe_n >= mhz + 5u)
+		fe_set();
+}
+
 /* what to show now; true: it changed */
 static bool look(void)
 {
@@ -317,6 +345,17 @@ static bool look(void)
 			copy(big, num, sizeof big);
 	} else {
 		UI_FormatFreq(big, gVfo.freq);
+		copy(small, "VFO", sizeof small);
+	}
+	if (s_fe_n) {                        /* the frequency being typed */
+		unsigned mhz = s_fe_dot ? s_fe_dot : 3u, e = s_fe_n > mhz + 3u ? s_fe_n : mhz + 3u, o = 0;
+
+		for (unsigned i = 0; i < e && o < sizeof big - 2; i++) {
+			if (i == mhz)
+				big[o++] = '.';
+			big[o++] = i < s_fe_n ? s_fe[i] : '-';
+		}
+		big[o] = 0;
 		copy(small, "VFO", sizeof small);
 	}
 	if (s_typed_n) {                     /* the number being typed, where the channel's number was */
@@ -363,6 +402,7 @@ static void enter(void)
 	for (int i = 0; i < SLOTS; i++)
 		s_old[i].w = 0;
 	s_typed = s_typed_n = 0;
+	fe_clear();
 	s_state = -1;
 	s_look_ms = 0;
 	s_big[0] = s_small[0] = 0;
@@ -396,6 +436,12 @@ static AppsResult_t key(KEY_Code_t k)
 				RADIO_Beep(400, 120);
 			s_typed = s_typed_n = 0;
 		}
+	} else if (d >= 0) {
+		fe_digit(d);
+	} else if (k == KEY_STAR && s_fe_n >= 1 && s_fe_n <= 4 && !s_fe_dot) {
+		s_fe_dot = s_fe_n;
+	} else if (k == KEY_ACT_MENU && s_fe_n) {
+		fe_set();
 	} else if (k == KEY_ACT_MENU) {
 		if (!s_menu)
 			return APPS_EXIT;
@@ -404,14 +450,17 @@ static AppsResult_t key(KEY_Code_t k)
 		s_sel = 0;
 		s_full = true;
 	} else if (k == KEY_ACT_EXIT) {
-		if (!s_typed_n && !(s_menu && s_menu->is_home()))
+		if (!s_typed_n && !s_fe_n && !(s_menu && s_menu->is_home()))
 			return APPS_EXIT;
 		s_typed = s_typed_n = 0;
+		fe_clear();
 	} else if (k == KEY_VM) {
 		s_typed = s_typed_n = 0;
+		fe_clear();
 		APP_SetChannelMode(!APP_ChannelMode());
 	} else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
 		s_typed = s_typed_n = 0;
+		fe_clear();
 		APP_Step(k == KEY_ACT_UP ? +1 : -1);
 	}
 	return APPS_STAY;
@@ -425,6 +474,13 @@ static AppsResult_t tick(bool full)
 
 	if (s_dirty && (s_look_ms = (uint16_t)(s_look_ms + APP_TICK_MS)) >= 200u && s_at == AT_HOME)
 		save();
+	if (s_fe_n) {                                /* a pause after three decimals sets it */
+		s_fe_ms = (uint16_t)(s_fe_ms + APP_TICK_MS);
+		if (s_fe_ms >= 1500u && s_fe_n >= (s_fe_dot ? s_fe_dot : 3u) + 3u) {
+			fe_set();
+			s_draw = true;
+		}
+	}
 	full = full || s_full;
 	s_full = false;
 	if (s_at != AT_HOME) {                       /* the menu is drawn as keys change it */
@@ -460,4 +516,4 @@ static AppsResult_t tick(bool full)
 
 static bool own_rx(void) { return true; }          /* a signal does not put the call bar over it: it says so itself */
 
-USER_APP_FULL("SIMPLE HOME", enter, key, tick, leave, false, true, "UP/DN  CH OR STEP\n000-999  CHANNEL\nV/M  VFO/MR\nMENU  SHORT MENU\nV/M IN MENU: CHOOSE\n=  MONITOR\nHOLD *  KEY LOCK\nPTT  TRANSMIT", own_rx);
+USER_APP_FULL("SIMPLE HOME", enter, key, tick, leave, false, true, "UP/DN  CH OR STEP\n000-999  CHANNEL\nVFO: TYPE MHZ, * POINT\nV/M  VFO/MR\nMENU  SHORT MENU\nV/M IN MENU: CHOOSE\n=  MONITOR\nHOLD *  KEY LOCK\nPTT  TRANSMIT", own_rx);
