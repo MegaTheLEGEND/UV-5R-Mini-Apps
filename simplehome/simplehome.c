@@ -4,7 +4,7 @@
  * It works on the selected side, as the main screen does (APP_* in app/apps.h), so the receiver, squelch and audio
  * are as usual and PTT transmits on what it shows; the screen stays while transmitting.
  *
- * Keys: UP/DOWN the next channel (a frequency step in VFO mode); three digits a channel number; V/M channel or VFO
+ * Keys: = the monitor (the squelch open while it is down); UP/DOWN the next channel (a frequency step in VFO mode); three digits a channel number; V/M channel or VFO
  * mode; MENU the app's own short menu; EXIT drops typed digits, else leaves (as the home screen it stays).
  *
  * The menu lists what its owner chose: settings, SCAN and LOCK KEYS. V/M in it opens the list to choose from. It has
@@ -375,6 +375,10 @@ static AppsResult_t key(KEY_Code_t k)
 	int d = KEY_Digit(k);
 
 	s_draw = true;
+	if (k == KEY_EQUALS && s_at == AT_HOME && s_menu) {      /* the monitor: open while it is down */
+		s_menu->monitor();
+		return APPS_STAY;
+	}
 	if (s_at != AT_HOME) {
 		AppsResult_t r = menu_key(k);
 		if (s_at != AT_HOME && r == APPS_STAY)
@@ -456,4 +460,4 @@ static AppsResult_t tick(bool full)
 
 static bool own_rx(void) { return true; }          /* a signal does not put the call bar over it: it says so itself */
 
-USER_APP_FULL("SIMPLE HOME", enter, key, tick, leave, false, true, "UP/DN  CH OR STEP\n000-999  CHANNEL\nV/M  VFO/MR\nMENU  SHORT MENU\nV/M IN MENU: CHOOSE\nHOLD *  KEY LOCK\nPTT  TRANSMIT", own_rx);
+USER_APP_FULL("SIMPLE HOME", enter, key, tick, leave, false, true, "UP/DN  CH OR STEP\n000-999  CHANNEL\nV/M  VFO/MR\nMENU  SHORT MENU\nV/M IN MENU: CHOOSE\n=  MONITOR\nHOLD *  KEY LOCK\nPTT  TRANSMIT", own_rx);
