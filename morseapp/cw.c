@@ -12,7 +12,10 @@
 
 #define CONTACT_MS  5u                  /* a contact is this long against the 2 ms tick */
 #define ARM_MS      250u
-#define PREP_LEAD_MS 12u
+/* Four NRFB PLL attempts took up to 17.53 ms on the bench. Allow one
+ * 2 ms service tick and some margin before the next mark is due. */
+#define PREP_LEAD_MS 22u
+#define PREP_MAX_MS  24u
 #define SERVICE_MS  16u
 #define TONE_HZ     700u
 #define TUNE_STEP   10u                  /* 100 Hz in VFO mode */
@@ -25,7 +28,7 @@ typedef struct {
 	Keyer_t   keyer;
 	uint8_t   h;                        /* the RF request, 0 when there is none */
 	uint32_t  last, changed[2], release, resume_at;
-	uint8_t   raw, stable, mode;
+	uint8_t   raw, stable, mode, edge_late;
 	bool      active, tx, keyed, ready, armed, reverse, redraw, full, fault, resync, waterfall;
 	const char *why;
 } Cw_t;
@@ -50,6 +53,7 @@ static bool rf_stop(void)
 		C.h = 0;
 	}
 	C.tx = C.keyed = C.ready = false;
+	C.edge_late = 0;
 	KEYER_Reset(&C.keyer);              /* also after a refused request: no element is left pending */
 	return C.rf->overlay(C.mode == CW_LOCAL || C.waterfall ? RF_OVERLAY_OFF : RF_OVERLAY_USB);
 }
@@ -72,7 +76,7 @@ static bool stop(const char *why)
 	bool receive = rf_stop();
 	C.armed = C.resync = false;
 	C.fault = !receive || !link_wait(why);
-	C.last = C.release = gAppsUptimeMs;
+	C.last = C.release = SYSTEM_Ms();
 	C.why = why ? why : "CW STOPPED";
 	C.redraw = true;
 	return receive;
@@ -101,8 +105,9 @@ static void recover_timing(void)
 		return;
 	}
 	C.tx = C.keyed = C.ready = false;
+	C.edge_late = 0;
 	KEYER_Reset(&C.keyer);
-	C.last = gAppsUptimeMs;
+	C.last = SYSTEM_Ms();
 	C.resume_at = C.last + C.keyer.dot_ms;
 	C.resync = true;
 	C.redraw = true;
@@ -162,7 +167,7 @@ bool CW_Open(const InputFeature_t *in, const RfFeature_t *rf)
 	C.in = in;
 	C.rf = rf;
 	KEYER_Init(&C.keyer, KEYER_DEFAULT_WPM, KEYER_MODE_A);
-	C.last = C.release = gAppsUptimeMs;
+	C.last = C.release = SYSTEM_Ms();
 	C.raw = contacts();
 	C.changed[0] = C.changed[1] = C.last;
 	C.active = C.redraw = C.full = true;
@@ -267,7 +272,7 @@ bool CW_Key(KEY_Code_t k)
 
 void CW_Tick(bool full)
 {
-	uint32_t now, dt;
+	uint32_t now, dt, late;
 	uint16_t remaining;
 	uint8_t mask;
 	bool qsk, pending;
@@ -281,7 +286,7 @@ void CW_Tick(bool full)
 	}
 	if (full)
 		C.redraw = C.full = true;
-	now = gAppsUptimeMs;
+	now = SYSTEM_Ms();
 	dt = now - C.last;
 	if (!dt) {
 		if (C.redraw && !KEYER_Busy(&C.keyer))
@@ -337,32 +342,44 @@ void CW_Tick(bool full)
 			return;
 		}
 	}
-	if (qsk && C.h && !C.tx && KEYER_Busy(&C.keyer)) {   /* the first mark of a run */
+	/* gAppsUptimeMs advances only on the next loop. Read the hardware clock
+	 * across blocking RF calls so each wait is charged exactly once. */
+	if (qsk && C.h && !C.tx && KEYER_Busy(&C.keyer)) {
 		if (!C.rf->prepare(C.h)) {
 			stop(C.rf->why());
 			return;
 		}
 		C.tx = C.ready = true;
-		now = C.last = gAppsUptimeMs;  /* an idle keyer ignores the elapsed time: the first mark is full */
-		dt = 0;
-	}
-	/* Spend the preparation inside the gap: count its time once, then let the next mark keep its full length. */
-	if (qsk && C.tx && !C.ready && !KEYER_Tone(&C.keyer) && (C.keyer.paddles | C.keyer.memory) &&
-	    KEYER_RemainingMs(&C.keyer) <= dt + PREP_LEAD_MS) {
-		uint16_t left = KEYER_RemainingMs(&C.keyer);
-		if (!C.rf->prepare(C.h)) {
-			stop(C.rf->why());
-			return;
+		now = C.last = SYSTEM_Ms();
+		dt = 0;                         /* idle acquisition cannot shorten the first mark */
+	} else if (qsk && C.tx && !C.ready && !KEYER_Tone(&C.keyer) &&
+	           (C.keyer.paddles | C.keyer.memory) && remaining <= dt + PREP_LEAD_MS) {
+		/* If a release was seen during the fall, let the contact filter
+		 * settle before committing to a repeat. Preserve a memorised tap. */
+		bool releasing = !C.raw && C.stable && (!C.keyer.memory || C.keyer.squeezed);
+		if (!releasing || dt >= remaining) {
+			uint32_t start = SYSTEM_Ms();
+			if (!C.rf->prepare(C.h)) {
+				stop(C.rf->why());
+				return;
+			}
+			C.ready = true;
+			now = SYSTEM_Ms();
+			dt += now - C.last;
+			C.last = now;
+			if (now - start > PREP_MAX_MS) {
+				recover_timing();
+				return;
+			}
+			/* If a fresh tap arrived very late, start it once ready. No catch-up
+			 * burst, truncated mark or replay of contacts after a genuine stall. */
+			if (dt > remaining + 2u)
+				dt = remaining;
+			sample(now);
+			KEYER_Input(&C.keyer, C.reverse ? swapped(C.stable) : C.stable);
 		}
-		C.ready = true;
-		now = gAppsUptimeMs;
-		dt += now - C.last;
-		C.last = now;
-		if (dt > (uint32_t)left + 2u) {
-			recover_timing();
-			return;
-		}
 	}
+	late = remaining && dt > remaining ? dt - remaining : 0;
 	e = KEYER_Tick(&C.keyer, (uint16_t)(dt > 65535u ? 65535u : dt));
 	if (e & KEYER_OVERRUN) {
 		recover_timing();
@@ -377,14 +394,16 @@ void CW_Tick(bool full)
 			stop(C.rf->why());              /* CW_Open refuses without the table: never null here */
 			return;
 		}
-		C.last = gAppsUptimeMs;         /* the mark starts here, after admission and audio */
+		C.last = SYSTEM_Ms();         /* mark starts with the rise, after preparation */
+		late += C.last - now;
+		C.edge_late = late <= 2u ? (uint8_t)late : 0;
 		if (qsk && !C.rf->key(C.h, true)) {
 			stop(C.rf->why());
 			return;
 		}
 		C.keyed = qsk;
 	}
-	/* A complete gap starts at the falling edge, and the DAC ring is cleared before RX unmutes (21 ms of
+	/* The gap starts at the falling edge, and the DAC ring is cleared before RX unmutes (21 ms of
 	 * queued sidetone would otherwise cover the listening gap). */
 	if (e & KEYER_OFF) {
 		if (C.rf)
@@ -397,7 +416,11 @@ void CW_Tick(bool full)
 			C.keyed = false;
 			C.ready = false;
 		}
-		C.last = gAppsUptimeMs;
+		/* The fall and RX settle already spent part of this gap. Pay back
+		 * at most one service tick of rounding, never shorten a mark. */
+		late += C.edge_late;
+		C.last = now - (late <= 2u ? late : 0u);
+		C.edge_late = 0;
 	}
 	if (!KEYER_Busy(&C.keyer) && C.h) {
 		(void)rf_stop();
