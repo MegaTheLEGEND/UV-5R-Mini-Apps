@@ -27,6 +27,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [REFLEX](reflex) | how fast are you | Games |
 | [RNS TNC](rns_tnc) | **Experimental; serial/TX bench-tested, RF link untested.** A KISS TNC for Reticulum: the programming cable in, AFSK out, MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
+| [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [APRS](aprs) | positions, stations heard and messages | Digital |
