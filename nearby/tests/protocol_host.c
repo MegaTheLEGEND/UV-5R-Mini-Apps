@@ -13,16 +13,20 @@ static uint8_t output[256];static unsigned out;
 static void (*background_cb)(bool);
 static bool held;
 static unsigned lcd_writes,lcd_clears,freq_draws,name_draws;
+static bool progress_blocks[10];
+static char progress_text[10];
 static uint16_t rssi=60;
 static RadioState_t radio_state=RADIO_RX;
 void ST7735S_FillRect(uint8_t x,uint8_t y,uint8_t width,uint8_t height,uint16_t color){
  (void)color;assert(x+width<=128&&y+height<=128);lcd_writes++;
  if(x==0&&y==0&&width==128&&height==128)lcd_clears++;
+ if(y==111){assert(x>=4&&(x-4)%6==0&&width==5&&height==4);progress_blocks[(x-4)/6]=color==COLOR_INFO;}
 }
 uint8_t UI_PrintString(const char *text,uint8_t x,uint8_t y,uint16_t fg,uint16_t bg,uint8_t scale){
  (void)text;(void)x;(void)fg;(void)bg;(void)scale;lcd_writes++;
  if(y==47)freq_draws++;
  if(y==25)name_draws++;
+ if(y==108){assert(x>=70&&x+strlen(text)*6<=124&&strlen(text)<sizeof progress_text);strcpy(progress_text,text);}
  return 0;
 }
 void UI_TitleBar(const char *left,const char *right){(void)left;(void)right;lcd_writes++;}
@@ -51,7 +55,8 @@ static Backup stored;
 static unsigned writes;
 static bool available=true;
 static uint32_t read_backup(uint32_t key,void *buffer,uint32_t size){
- assert(key==SAVED_KEY&&size==sizeof stored);
+ if(key!=SAVED_KEY)return 0;
+ assert(size==sizeof stored);
  if(!writes)return 0;
  memcpy(buffer,&stored,size);return size;
 }
@@ -59,9 +64,25 @@ static uint32_t write_backup(uint32_t key,const void *buffer,uint32_t size){
  assert(key==SAVED_KEY&&size==sizeof stored&&size<=APPDATA_MAX);
  memcpy(&stored,buffer,size);writes++;return size;
 }
-static const StorageFeature_t storage_api={sizeof(StorageFeature_t),APPDATA_FEATURE_REV,read_backup,write_backup};
+typedef struct { uint16_t size,rev; uint32_t (*load)(uint32_t,void *,uint32_t);
+ uint32_t (*save)(uint32_t,const void *,uint32_t); } StoreV1;
+static const StoreV1 storage_api={sizeof(StoreV1),1,read_backup,write_backup};
+static uint8_t large_saved[4004];
+static unsigned large_length,large_writes;
+static bool extended_store,fail_large;
+static uint32_t large_load(uint32_t key,void *buffer,uint32_t size){
+ if(key!=SAVED_FULL_KEY)return read_backup(key,buffer,size);
+ unsigned len=large_length<size?large_length:size;memcpy(buffer,large_saved,len);return len;
+}
+static uint32_t large_save(uint32_t key,const void *buffer,uint32_t size){
+ assert(key==SAVED_FULL_KEY&&size<=sizeof large_saved);
+ if(fail_large)return 0;
+ memcpy(large_saved,buffer,size);large_length=size;large_writes++;return size;
+}
+static uint32_t large_capacity(void){return 4076;}
+static const NearbyStorageV2 storage_v2={sizeof(NearbyStorageV2),2,large_load,large_save,large_capacity};
 const void *SYS_Feature(uint16_t id,uint16_t rev){
- return available&&id==SYS_FEATURE_STORE&&rev==APPDATA_FEATURE_REV?&storage_api:0;
+ return available&&id==SYS_FEATURE_STORE&&rev<=2?(extended_store?(const void *)&storage_v2:(const void *)&storage_api):0;
 }
 void MON_BtReceive(const uint8_t *p,uint16_t n){(void)p;(void)n;}
 uint8_t *SCRATCH_Get(uint32_t *n){*n=sizeof gScratch;return gScratch;}
@@ -147,6 +168,26 @@ int main(void){
  gAppsUptimeMs+=450;NEARBY_RadioDraw(false);assert(!strcmp(w->shown.footer,"MENU stop  0 skip")&&lcd_clears==1);
  NEARBY_RadioDraw(true);assert(lcd_clears==2); /* explicit uncover/full redraw */
  puts("Display: stopped screen stays unchanged; meter, notices, TX and scan resume repaint only their regions");
+ /* Progress follows real list movement between the slower detail repaints. */
+ unsigned names_before=name_draws,freqs_before=freq_draws;
+ apply_record(0);gAppsUptimeMs+=80;NEARBY_RadioDraw(false);
+ assert(!strcmp(progress_text,"1 / 2"));
+ for(unsigned i=0;i<10;i++)assert(progress_blocks[i]==(i<5));
+ assert(next_record()&&s->selected==1);
+ unsigned before_progress=lcd_writes;
+ gAppsUptimeMs+=79;NEARBY_RadioDraw(false);assert(lcd_writes==before_progress);
+ gAppsUptimeMs++;NEARBY_RadioDraw(false);assert(!strcmp(progress_text,"2 / 2"));
+ for(unsigned i=0;i<10;i++)assert(progress_blocks[i]);
+ assert(next_record()&&s->selected==0);gAppsUptimeMs+=80;NEARBY_RadioDraw(false);
+ assert(!strcmp(progress_text,"1 / 2")&&name_draws==names_before&&freq_draws==freqs_before);
+ before_progress=lcd_writes;gAppsUptimeMs+=80;NEARBY_RadioDraw(false);
+ assert(lcd_writes==before_progress); /* held position does not animate */
+ /* Longest count fits beside the blocks; full repaint restores both rows. */
+ w->info.count=100;w->info.selected=99;draw_progress(false);
+ assert(!strcmp(progress_text,"100 / 100"));
+ w->info.count=2;apply_record(0);NEARBY_RadioDraw(true);
+ assert(!strcmp(progress_text,"1 / 2"));
+ puts("Progress: 80 ms updates, list wrap, held position and 100 / 100 layout passed");
  connected=false;drain();assert(s->ready&&s->active); /* complete snapshot survives link loss */
  NEARBY_Invalidate();assert(!s->ready&&!s->active);assert(!NEARBY_Read(0,&r));assert(!NEARBY_Action(NB_SCAN,0));
  connected=true;assert(send(1,"",0,false)==0);assert(NEARBY_Action(NB_LIST,0));drain();assert(send(2,begin,3,false)==1); /* stale session */
@@ -190,6 +231,40 @@ int main(void){
  NEARBY_Leave();background_cb(false);available=false;NEARBY_Start();assert(!s->ready);
  NEARBY_Leave();background_cb(false);
  puts("Backup: 5-row cap, cold boot, live disconnect, reconnect, corrupt/absent store, no duplicate writes passed");
+ /* Complete compact snapshots preserve all fields, names and badges. */
+ available=true;extended_store=true;writes=0;NEARBY_Start();
+ for(unsigned count=1;count<=100;count++){
+  w->expected=(uint8_t)count;w->info.ready=true;w->info.count=(uint8_t)count;
+  w->info.names=16;w->info.units=1;
+  uint8_t expected_cache[4400];
+  memset(w->cache,0,sizeof w->cache);
+  for(unsigned i=0;i<count;i++){
+   NearbyRecord_t record={.rx=14600000+i*100,.tx=14660000+i*100,.rx_tone=885,
+    .tx_tone=1000,.score=(uint16_t)(200+i),.distance=(uint16_t)(123+i),.flags=3,.bearing=179};
+   for(unsigned j=0;j<16;j++)record.name[j]=(char)(32+(i+j)%95);
+   record.reserved[0]=0xBE;
+   memcpy(w->cache+i*36u,&record,36);
+   for(unsigned j=0;j<8;j++)w->cache[3600+i*8+j]=(uint8_t)(j?32+(i+j)%95:0);
+  }
+  memcpy(expected_cache,w->cache,sizeof expected_cache);
+  w->dirty=true;save_list();assert(!w->dirty&&large_length==4+40*count);
+  NEARBY_Leave();background_cb(false);NEARBY_Start();
+  assert(s->ready&&s->saved&&s->count==count&&s->names==16&&s->units==1);
+  assert(!memcmp(w->cache,expected_cache,count*36));
+  assert(!memcmp(w->cache+3600,expected_cache+3600,count*8));
+ }
+ assert(large_length==4004&&large_writes==100);
+ unsigned saved_writes=large_writes;NEARBY_RadioTick();assert(large_writes==saved_writes);
+ fail_large=true;w->dirty=true;save_list();assert(w->dirty&&large_writes==saved_writes);
+ fail_large=false;save_list();assert(!w->dirty&&large_writes==saved_writes+1);
+ /* A truncated snapshot must not replace the existing cache. */
+ large_length--;assert(!load_full((const StorageFeature_t *)&storage_v2)&&s->count==100);
+ large_length++;large_saved[3]=2;assert(!load_full((const StorageFeature_t *)&storage_v2));
+ large_saved[3]=1;
+ assert(NEARBY_Action(NB_SCAN,99)&&s->selected==99);NEARBY_RadioKey(KEY_ACT_MENU);
+ assert(!w->running&&gVfo.freq==14609900);
+ NEARBY_Leave();background_cb(false);
+ puts("Full backup: every count 1–100, exact 16-character names/fields/badges, reboot, retry, offline tune and malformed snapshots passed");
  printf("App scratch bytes: %zu\n",sizeof(Work));
  puts("Nearby: fragmented frames, retries, bounds, CRC, partial commit, stale session, offline scan and scratch eviction passed");return 0;
 }
