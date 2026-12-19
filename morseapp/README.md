@@ -2,6 +2,8 @@
 
 MORSE opens in QSK. **A paddle or side PTT can transmit** once both contacts have been released and the radio shows CW READY or a split TX frequency. Press **2** for practice or **3** to listen without transmitting. The app uses the selected channel's transmit frequency, calibrated power and firmware checks.
 
+**Battery use.** MORSE keeps the backlight on while the app is open, even in LOCAL and on the waterfall. This uses more battery than letting the screen time out. Press **EXIT** on the CW screen to restore the normal backlight timer.
+
 | Key | Action |
 | --- | --- |
 | 1 / 2 / 3 | QSK / LOCAL practice / RX ONLY |
