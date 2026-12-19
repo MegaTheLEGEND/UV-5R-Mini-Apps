@@ -5,10 +5,15 @@
 # RNS executes that file and takes the `interface_class` global from it.
 #
 # MTU stays at the RNS default (500) in the [reticulum] section; this
-# interface declares its own 224, so every packet's air frame (payload + 2 B
-# FCS) fits the radio's RX modem FIFO (FSKRX_LEN, 250 B) with bit-stuffing
-# headroom. Link MTU discovery (on by default in recent RNS) chunks link
-# traffic to 224 automatically; announces (~190 B) pass directly.
+# interface declares its own 224 and FIXED_MTU = True, so RNS's link MTU
+# discovery clamps links and resources to 224 automatically (link requests
+# signal 224; without FIXED_MTU RNS would signal the global 500). Every
+# link/resource packet's air frame is payload + 2 B FCS inside the radio's RX
+# modem FIFO (FSKRX_LEN = 250 B, with bit-stuffing headroom); announces
+# (~190 B) pass directly. Plain single-packet traffic above 224 B still cannot
+# be carried on the air (RNS sizes non-link packets by its global MTU).
+
+[interfaces]
 
 [[UV-5R Mini TNC]]
   type = UV5RInterface

@@ -46,12 +46,16 @@ accepted from the host, `AIR` transmitted, `DRP` dropped, `DEN` TX denied,
 ## Host side (in `host/`)
 
 * `uv5r_interface.py` — Reticulum interface module. Save it as
-  `~/.reticulum/interfaces/UV5RInterface.py` and use the snippet in
-  `config-snippet.rns` (RNS loads it through its official external-interface
+  `~/.reticulum/interfaces/UV5RInterface.py` and add the snippet in
+  `config-snippet.rns` under the top-level `[interfaces]` section (RNS loads
+  it through its official external-interface
   mechanism: `type = UV5RInterface` → that file → its `interface_class`).
   It declares **MTU 224** (payload + 2 B FCS must fit the radio's RX modem
   FIFO, `FSKRX_LEN` = 250 B, with bit-stuffing headroom; RNS's absolute
-  minimum MTU is 219), paces its serial writes (≤192 bytes per
+  minimum MTU is 219) and `FIXED_MTU = True`, so RNS clamps link/resource
+  traffic to 224 (without it, link requests signal RNS's global MTU 500);
+  plain single-packet traffic is still sized by RNS's global MTU, so only
+  frames up to 224 B fit on the air. It paces its serial writes (≤192 bytes per
   20 ms; the radio's serial ring is 256 bytes), and uses Reticulum's KISS READY
   flow control so exactly one frame is in flight. `id_callsign`/`id_interval`
   send a station ID beacon for ham licensing. On Android, subclass and
@@ -100,6 +104,22 @@ the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_RE
 * A host↔radio KISS round-trip simulation (`validation/kiss_simtest.py`:
   escape/FCS/param/flow-control edge cases) and the host interface with a fake
   serial port (`validation/uv5r_iface_simtest.py`) pass.
+* The host interface loaded by a real RNS 1.6.2 instance, two nodes over a
+  simulated radio that enforces the app's KISS rules (224 B cap, READY flow
+  control): announce, link request/proof, packets up to the negotiated 143 B
+  link MDU and a 1000 B resource transfer all pass, every KISS frame ≤ 211 B;
+  link MTU negotiation signals 224 (`FIXED_MTU`).
+* **Hardware serial/KISS path** (UV-5R Mini running the app, `/dev/ttyUSB0`,
+  2026-12-16): the four TNC parameter frames are accepted silently; a 24 B KISS
+  frame gets `READY 0x01` after 0.81 s and a 224 B frame after 1.98 s (on-air
+  time at 1200 baud plus the 300 ms `TXDELAY`); a 225 B frame is dropped with
+  `READY` in 0.11 s and not transmitted. Loaded by real RNS 1.6.2,
+  `UV5RInterface` starts on `/dev/ttyUSB0` with MTU 224, and a 185 B announce
+  is answered by `READY` 1.72 s later (RNS 1.6.2 stamps announces by default,
+  adding a few seconds before the frame is written). The radio uses the current
+  VFO; the successful TX timings show it was an amateur-band frequency. During
+  RF TX the serial line shows ~20 bytes of `0xEE`/`0x66` noise outside any KISS
+  frame; the interface ignores it.
 * **End to end in the firmware's own emulator** (`validation/rns_tnc_emu.mjs`):
   the app is built with the Apps page's wasm toolchain, installed on a
   simulated external flash, opened with a key, and driven over the wired link
@@ -116,21 +136,27 @@ the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_RE
   `RADIO_SendAfsk`'s pacing loop never ends) and the `#tone` line, so it skips
   itself on an emulator without them.
 
-**Not hardware-tested yet.** Bench sequence:
+**Not hardware-tested yet:** the KISS serial path and TX start above are
+verified, but RF reception, the on-air waveform and a full link still need a
+second receiver/station. Bench sequence:
 
-1. KISS loopback over the cable with `tnc_probe.py` (counters move, no RF).
-2. TX check with a second receiver / direwolf (tones, FCS, preamble length).
-3. RX check: Bell 202 from a reference TNC vs the BK4819 modem modes
+1. TX check with a second receiver / direwolf (tones, FCS, preamble length);
+   the READY timing above only shows that the radio transmitted.
+2. RX check: Bell 202 from a reference TNC vs the BK4819 modem modes
    (1200/1800 and 1200/2400) — the modem's tone pair is not exactly Bell 202;
-   this is the main open risk.
-4. Max-size frame (~2 s on air) and the cable: the app keys the radio itself
-   (`RADIO_StartTx` runs the radio's own checks — band, TX lock, calibration,
-   AM/USB, air band) and waits 40 ms of cable quiet before each frame; a CHIRP
-   hello ends the serial session at once and programming takes over. The core's
-   own cable interlock (`APP_TxRefusal` → `SERIALGUARD`) is internal to `app.c`
-   and not part of what a module may call, so bench-verify that the two agree
-   on a real radio: programming must always win, and a KISS session must keep
-   transmitting.
+   this is the main open risk — and confirm received frames leave the KISS
+   port.
+3. Full Reticulum link over RF between two nodes on the same amateur frequency
+   (the app does not retune: it uses the current VFO, and its screen does not
+   show the frequency).
+4. Max-size frame waveform (~2 s on air) and the cable: the app keys the radio
+   itself (`RADIO_StartTx` runs the radio's own checks — band, TX lock,
+   calibration, AM/USB, air band) and waits 40 ms of cable quiet before each
+   frame; a CHIRP hello ends the serial session at once and programming takes
+   over. The core's own cable interlock (`APP_TxRefusal` → `SERIALGUARD`) is
+   internal to `app.c` and not part of what a module may call, so bench-verify
+   that the two agree on a real radio: programming must always win, and a KISS
+   session must keep transmitting.
 
 ## Notes for the maintainer
 

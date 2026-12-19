@@ -1,7 +1,8 @@
 # UV5RInterface.py — Reticulum custom interface for the Open-UV5R-Mini "RNS TNC" app.
 #
-# STATUS: untested draft (v0.2). To be validated against the radio app in bench
-# testing (see rns_tnc/README.md).
+# STATUS: bench-tested on a real UV-5R Mini running the app for the serial/KISS
+# TX path and an RNS 1.6.2 announce; RF reception and a two-node link are not
+# tested yet (see rns_tnc/README.md).
 #
 # How RNS loads it (verified against RNS master, RNS/Reticulum.py:1399-1424):
 #   An interface whose "type" is not one of the built-ins is loaded from the
@@ -14,7 +15,8 @@
 #   "name" and "selected_interface_mode" into it first, Reticulum.py:1324-1327).
 #
 #   1. Save this file as      ~/.reticulum/interfaces/UV5RInterface.py
-#   2. Add to the .rns config (see config-snippet.rns):
+#   2. Add under the top-level `[interfaces]` section of the .rns config
+#      (see config-snippet.rns):
 #        [[UV-5R Mini TNC]]
 #          type = UV5RInterface
 #          interface_enabled = True
@@ -31,7 +33,14 @@
 #     them: RNS would send RNS.MTU (500) sized packets into the radio's
 #     224-byte payload cap (set by its RX modem FIFO, FSKRX_LEN = 250, minus
 #     FCS and bit-stuffing headroom; RNS's absolute minimum MTU is 219,
-#     Reticulum.py:93). This interface caps MTU at 224.
+#     Reticulum.py:93). This interface caps MTU at 224 and declares it as
+#     FIXED_MTU: RNS only size-clamps links to HW_MTU for fixed/autoconfigured
+#     interfaces (Transport.next_hop_interface_hw_mtu, Transport inbound link
+#     requests), so without FIXED_MTU link requests signal 500 and packets
+#     over 224 B reach process_outgoing() and raise OverflowError.
+#     Note that plain (non-link) packets are still sized by RNS's global MTU
+#     (500); links and resources use the negotiated 224 B MTU, small announces
+#     and path requests fit directly.
 #   * Stock interfaces write each frame with a single serial.write() call
 #     (KISSInterface.py:273). A max-size escaped frame is ~510 bytes, but the
 #     radio's serial ring is 256 bytes and its app drains it every <= 20 ms
@@ -71,6 +80,11 @@ class UV5RInterface(Interface):
 
     CHUNK_BYTES    = 192    # serial bytes per paced write (radio ring = 256)
     CHUNK_INTERVAL = 0.020  # seconds between paced writes (radio tick <= 20 ms)
+    # RNS only clamps a link's MTU to HW_MTU when the interface declares it as
+    # fixed (Transport.next_hop_interface_hw_mtu / Transport inbound link
+    # request); without it link requests signal RNS.Reticulum.MTU (500) and
+    # packets too big for the radio reach process_outgoing().
+    FIXED_MTU      = True
 
     def __init__(self, owner, configuration):
         super().__init__()
@@ -166,6 +180,7 @@ class UV5RInterface(Interface):
                     self.flow_control_locked = time.time()
 
                 self._write_kiss_frame(data)
+                self.txb += len(data)
 
                 if self.first_tx is None:
                     self.first_tx = time.time()
