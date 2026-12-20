@@ -1,0 +1,9 @@
+{
+  "name": "osca85 VFO PRO",
+  "title": "osca85 VFO PRO",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "Dual VFO controls, an RX/TX signal meter, adjustable standby Matrix animation and an about screen.",
+  "source": "osca85vfo.c",
+  "picture": "osca85vfo.png"
+}
