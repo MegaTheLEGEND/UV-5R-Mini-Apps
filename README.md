@@ -26,7 +26,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
 | [PAGER](pager-decoder) | **Experimental: run on a radio, no real page heard yet.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 pages; POCSAG can use the chip's own modem without the wire, FLEX needs the receive-audio wire | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
-| [RNS TNC](rns_tnc) | **Experimental; serial/TX bench-tested, RF link untested.** A KISS TNC for Reticulum: the programming cable in, AFSK out, MTU 224, no AX.25 header | Digital |
+| [RNS TNC](rns_tnc) | **Experimental; TX Bell 202 bench-tested, RX intermittent on NRFB.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
