@@ -1,7 +1,8 @@
 /* Open-UV5R-Mini: APRS (ENABLE_APP_APRS, Sean asked 2026-11-27): MENU -> APPS -> APRS.
  *
- * While open, the selected side listens on the region's APRS frequency (144.390 MHz in the US, 144.800 in Europe,
- * 145.175 in Australia); the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
+ * While open, the selected side listens on the APRS frequency (`REGION` setting, or the radio's REGION item when
+ * AUTO: 144.390 MHz US, 144.800 EU/UK, 145.175 AU; presets for NZ, AR/UY, BR, JP, CN, KR and TH; or a typed FREQ);
+ * the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
  *
  *   Receive   through the BK4819's FSK modem (radio/fskrx.c, experimental, not tried on a radio yet). Heard
  *             stations are listed newest first: call, kind, distance (when both positions are known). The line under
@@ -10,9 +11,12 @@
  *             RADIO_SendAfsk), through the normal transmit checks (TX lock: only where the radio may transmit). With
  *             BEACON set, it is also sent every 10, 20 or 30 minutes while the app is open.
  *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
- *             EXIT puts it back. The frequency (typed in MHz; none: the region's) is kept in the app's own flash.
- *             The rows: call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID, icon, latitude and longitude (typed DDMM.m, *
- *             flips N/S or E/W), the beacon time and the receive mode. Kept with the radio's settings.
+ *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or a
+ *             standard 2 m APRS frequency (US/CA, EU/UK, AU, NZ, AR/UY, BR, JP, CN, KR, TH), and CUSTOM when FREQ was
+ *             typed to something else. The frequency is kept in the app's own flash.
+ *             The rows: FREQ, REGION, call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID,
+ *             icon, latitude and longitude (typed DDMM.m, * flips N/S or E/W), the beacon time and the receive mode
+ *             (1200/2200 Bell 202 or 1200/2400 FFSK). Kept with the radio's settings.
  *
  *   Messages  2 : who to, the text, SEND, and the last messages to us. One to us opens by itself (unless something is being
  *             typed or set), MENU answers it. Numbered messages to us are acknowledged; ours carry a number, and the
@@ -58,11 +62,30 @@ typedef struct {
 } Heard_t;
 
 enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT };   /* V_TYPE: a field of V_MSG */
-enum { S_FREQ, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
+enum { S_FREQ, S_REGION, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
 #define FREQ_KEY   0x46525031u          /* the tag of the kept frequency */
+
+/* Standard 2 m APRS frequencies. AUTO follows the radio's REGION item (US 144.390,
+ * AU 145.175, else 144.800). US: North America; EU: Europe/UK/Africa/Middle East;
+ * AR: Argentina/Uruguay/Paraguay; JP: 1200 baud. Kept as the frequency in FREQ_KEY. */
+enum { R_AUTO, R_US, R_EU, R_AU, R_NZ, R_AR, R_BR, R_JP, R_CN, R_KR, R_TH, R_N };
+static const struct { const char *label; uint32_t freq; } REGIONS[R_N] = {
+	{ "AUTO",       0u },
+	{ "US 144.390", 14439000u },
+	{ "EU 144.800", 14480000u },
+	{ "AU 145.175", 14517500u },
+	{ "NZ 144.575", 14457500u },
+	{ "AR 144.930", 14493000u },
+	{ "BR 145.570", 14557000u },
+	{ "JP 144.660", 14466000u },
+	{ "CN 144.640", 14464000u },
+	{ "KR 144.620", 14462000u },
+	{ "TH 145.525", 14552500u },
+};
 
 static AprsConf_t s_c;
 static uint32_t   s_freq, s_freq_kept;   /* 10 Hz units, 0: the region's */
+static uint32_t   s_old_freq;            /* the FREQ before editing the REGION row */
 static uint8_t    s_old;                 /* a choice row's value before UP/DOWN, for EXIT */
 static Vfo_t      s_vfo_was;
 static Heard_t    s_heard[HEARD_N];
@@ -97,6 +120,16 @@ static bool     s_m_new = true;          /* changed since it was sent */
 static char     s_ack_to[10], s_ack_seq[6];
 static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0 = none waits */
 
+static uint8_t region_of_freq(void)       /* R_AUTO, a REGIONS index, or 0xFF custom */
+{
+	if (!s_freq)
+		return R_AUTO;
+	for (unsigned i = 1; i < R_N; i++)
+		if (REGIONS[i].freq == s_freq)
+			return (uint8_t)i;
+	return 0xFFu;
+}
+
 static uint32_t aprs_freq(void)          /* 10 Hz units */
 {
 	if (s_freq)
@@ -115,7 +148,14 @@ static const StorageFeature_t *store(void)
 	return st && st->size >= sizeof *st ? st : 0;
 }
 
-static bool miles(void) { return TXLOCK_Region() == REGION_US; }
+static bool miles(void)
+{
+	uint8_t r = region_of_freq();
+
+	if (r == 0xFFu)                      /* a typed frequency: the radio's region decides */
+		return TXLOCK_Region() == REGION_US;
+	return r == R_AUTO ? TXLOCK_Region() == REGION_US : r == R_US;
+}
 
 static uint32_t every_ms(void) { return (uint32_t)s_c.every * 600000u; }
 
@@ -379,7 +419,7 @@ static void draw_read(void)
 	bottom("MENU ANSWER EXIT BACK");
 }
 
-static const char *const MODE_NAME[2] = { "1200/1800", "1200/2400" };
+static const char *const MODE_NAME[2] = { "1200/2200", "1200/2400" };
 static const char *const EVERY_NAME[4] = { "OFF", "10 MIN", "20 MIN", "30 MIN" };
 
 static void set_value(char *o, unsigned row)
@@ -392,6 +432,18 @@ static void set_value(char *o, unsigned row)
 		if (!s_freq)
 			put(o + 1, " AUTO");
 		break;
+	case S_REGION: {
+		uint8_t r = region_of_freq();
+
+		if (r == R_AUTO) {
+			o = put(o, "AUTO ");
+			put(o, TXLOCK_RegionName(TXLOCK_Region()));
+		} else if (r == 0xFFu)
+			put(o, "CUSTOM");
+		else
+			put(o, REGIONS[r].label);
+		break;
+	}
 	case S_CALL:   put(o, s_c.call[0] ? s_c.call : "NOT SET"); break;
 	case S_SSID:   APPS_PutInt(o, s_c.ssid); break;
 	case S_ICON:   put(o, APRS_IconName(s_c.icon)); break;
@@ -443,20 +495,21 @@ static void edit_value(char *o, unsigned row)
 
 static void draw_set(void)
 {
-	static const char *const LABEL[S_N] = { "FREQ", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
+	static const char *const LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
 
+	title();                             /* the frequency in the title follows FREQ/REGION edits */
 	for (unsigned r = 0; r < S_N; r++) {
 		char b[24], *o = put(b, LABEL[r]);
 		uint16_t bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
 		uint16_t fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
-		uint8_t y = (uint8_t)(15u + 12u * r);
+		uint8_t y = (uint8_t)(15u + 11u * r);
 
 		o = pad(o, b, 8);
 		if (s_view == V_EDIT && r == s_row)
 			edit_value(o, r);
 		else
 			set_value(o, r);
-		ST7735S_FillRect(0, y, LCD_WIDTH, 12, bg);
+		ST7735S_FillRect(0, y, LCD_WIDTH, 11, bg);
 		UI_PrintString(b, 2, (uint8_t)(y + 2u), fg, bg, 1);
 	}
 	if (s_view != V_EDIT)
@@ -818,6 +871,20 @@ static uint8_t choice(int by)
 	case S_SSID:   return s_c.ssid = (uint8_t)((s_c.ssid + 16 + by) & 15);
 	case S_ICON:   return s_c.icon = (uint8_t)((s_c.icon + (int)APRS_ICONS + by) % (int)APRS_ICONS);
 	case S_BEACON: return s_c.every = (uint8_t)((s_c.every + 4 + by) & 3);
+	case S_REGION: {
+		uint8_t r = region_of_freq();
+		int idx = r == 0xFFu ? 0 : (int)r;
+
+		if (by) {
+			idx += by;
+			if (idx < 0)
+				idx += R_N;
+			else if (idx >= R_N)
+				idx -= R_N;
+			s_freq = REGIONS[idx].freq;
+		}
+		return (uint8_t)idx;
+	}
 	default:
 		if (by) {
 			s_mode ^= 1u;
@@ -833,6 +900,7 @@ static void edit_start(void)
 {
 	s_view = V_EDIT;
 	s_ed_n = 0;
+	s_old_freq = s_freq;
 	if (!typed_row())
 		s_old = choice(0);
 	else if (s_row == S_CALL) {
@@ -916,6 +984,8 @@ static void edit_key(KEY_Code_t k)
 				s_c.icon = s_old;
 			else if (s_row == S_BEACON)
 				s_c.every = s_old;
+			else if (s_row == S_REGION)
+				s_freq = s_old_freq;
 			else if (s_mode != s_old)
 				(void)choice(1);
 			s_view = V_SET;
@@ -1260,7 +1330,7 @@ static AppsResult_t key(KEY_Code_t k)
 	else if (k == KEY_0) {
 		s_mode ^= 1u;
 		FSKRX_Start(s_mode);
-		say(s_mode ? "RX FFSK 1200/2400" : "RX FFSK 1200/1800");
+		say(s_mode ? "RX 1200/2400" : "RX 1200/2200");
 	}
 	s_redraw = true;
 	return APPS_STAY;
