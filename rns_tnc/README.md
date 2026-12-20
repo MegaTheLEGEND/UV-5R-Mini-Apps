@@ -179,8 +179,15 @@ the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_RE
   bridge, with `WFAIL 00000`. After pairing, with BLUETOOTH OFF in the menu
   the app still started the BLE link and the paired PC reconnected; the title
   changed `BLE ...` → `BLE OK` → `BLE ...` as the bridge connected/stopped.
-  BLE throughput/latency for full 224 B frames and other firmware/hardware
-  revisions were not bench-tested.
+  Full 224 B frames over BLE: host→radio sent a worst-case 224 B payload
+  (escaped KISS frame 451 B, written in 0.06 s); the app accepted it
+  (`IN 2`, `TX 2`, `WFAIL 0`), the host got `READY` after 2.89 s, and a
+  HackRF capture decoded the 226 B air frame (224 B payload + FCS `0x9e54`,
+  burst 1.829 s). Radio→host received the 224 B Reticulum announce packet
+  from `rns_packets.json` on attempt 5/8 (`RX 1`, `WFAIL 0`) and the bridge
+  delivered the exact 224 B KISS frame to the host. Other
+  firmware/hardware revisions and BLE latency for back-to-back frames were
+  not bench-tested.
 * **Hardware serial/KISS path** (UV-5R Mini running the app, `/dev/ttyUSB0`,
   2026-12-16): the four TNC parameter frames are accepted silently; a 24 B KISS
   frame gets `READY 0x01` after 0.81 s and a 224 B frame after 1.98 s (on-air
