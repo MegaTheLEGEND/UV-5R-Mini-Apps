@@ -10,7 +10,7 @@
     "aprs.c",
     "aprs_pkt.c"
   ],
-  "news": "1.6: REGION presets for standard APRS frequencies; RX 1200/2200 label.",
+  "news": "1.6: region presets, NRFB AFSK TX fix, RX 1200/2200 label.",
   "warning": "Experimental.",
   "needs": "APP_Background",
   "picture": "aprs.png"

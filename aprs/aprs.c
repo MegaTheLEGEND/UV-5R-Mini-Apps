@@ -7,9 +7,10 @@
  *   Receive   through the BK4819's FSK modem (radio/fskrx.c, experimental, not tried on a radio yet). Heard
  *             stations are listed newest first: call, kind, distance (when both positions are known). The line under
  *             the title shows how far the receiver gets: sync words found, good frames, bad checksums.
- *   Send      1 sends our position report now (radio/aprs.c, AFSK from the BK4819's tone generator, radio.c
- *             RADIO_SendAfsk), through the normal transmit checks (TX lock: only where the radio may transmit). With
- *             BEACON set, it is also sent every 10, 20 or 30 minutes while the app is open.
+ *   Send      1 sends our position report now (radio/aprs.c, Bell 202 1200/2200 from the BK4819's tone generator,
+ *             keyed by the app with RADIO_TxTone(17, false) + REG_71/72 to avoid the NRFB 1.0.26 TxMonitor REG_48
+ *             bug), through the normal transmit checks (TX lock: only where the radio may transmit). With BEACON set,
+ *             it is also sent every 10, 20 or 30 minutes while the app is open.
  *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
  *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or a
  *             standard 2 m APRS frequency (US/CA, EU/UK, AU, NZ, AR/UY, BR, JP, CN, KR, TH), and CUSTOM when FREQ was
@@ -541,6 +542,97 @@ static void draw(bool full)
 }
 
 /* ------------------------------------------------------------------ sending */
+/* Workaround for NRFB 1.0.26 (BK4819 0x4829): RADIO_SendAfsk calls
+ * BK4819_TxMonitor(true), whose REG_48 = 0xB8A2 write kills the tone
+ * modulation on the air. RADIO_TxTone(17, false) takes the same single-tone
+ * TxToneMode path with the monitor off; key Bell 202 1200/2200 at 1200 baud
+ * directly on REG_71/REG_72 with the core's HDLC/NRZI and pacing rules. */
+#define AFSK_MARK_HZ  1200u
+#define AFSK_SPACE_HZ 2200u
+
+static uint16_t tx_tone_word(uint16_t hz)
+{
+	return (uint16_t)(((uint32_t)hz * 1032444u + 50000u) / 100000u);
+}
+
+static void aprs_tx_start(Ax25Tx_t *t, const uint8_t *frame, unsigned len, unsigned pre, unsigned post)
+{
+	t->p = frame;
+	t->n = (uint16_t)len;
+	t->i = 0;
+	t->pre = (uint16_t)(pre ? pre : 1u);
+	t->post = (uint16_t)(post ? post : 1u);
+	t->bit = 8;
+	t->ones = 0;
+	t->flag = t->stuff = t->done = false;
+	t->level = true;
+}
+
+static int aprs_tx_next(Ax25Tx_t *t)
+{
+	int b;
+
+	if (t->stuff) {
+		t->stuff = false;
+		t->ones = 0;
+		b = 0;
+	} else {
+		if (t->bit >= 8u) {
+			if (t->pre) {
+				t->pre--;
+				t->byte = 0x7Eu;
+				t->flag = true;
+			} else if (t->i < t->n) {
+				t->byte = t->p[t->i++];
+				t->flag = false;
+			} else if (t->post) {
+				t->post--;
+				t->byte = 0x7Eu;
+				t->flag = true;
+			} else {
+				t->done = true;
+				return -1;
+			}
+			t->bit = 0;
+		}
+		b = t->byte >> t->bit++ & 1;
+		if (t->flag)
+			t->ones = 0;
+		else if (b) {
+			if (++t->ones == 5u)
+				t->stuff = true;
+		} else
+			t->ones = 0;
+	}
+	if (!b)
+		t->level = !t->level;
+	return t->level ? 1 : 0;
+}
+
+static bool send_afsk(const uint8_t *frame, unsigned len, unsigned pre)
+{
+	Ax25Tx_t t;
+	const uint16_t mark = tx_tone_word(AFSK_MARK_HZ), space = tx_tone_word(AFSK_SPACE_HZ);
+	uint32_t t0, tps = SYSTEM_TicksPerSec(), k = 0;
+	int lv;
+
+	if (!RADIO_TxTone(17, false))
+		return false;
+	aprs_tx_start(&t, frame, len, pre, 3u);
+	t0 = SYSTEM_Raw();
+	while ((lv = aprs_tx_next(&t)) >= 0) {
+		BK4819_WriteRegister(0x71, lv ? mark : space);
+		BK4819_WriteRegister(0x72, 0);
+		k++;
+		while (SYSTEM_Raw() - t0 < k * (tps / 8u) / 150u)  /* k / 1200 s */
+			;
+		if (!(k & 63u))
+			SYSTEM_WatchdogClear();
+	}
+	RADIO_TxToneOff();
+	return true;
+}
+
 /* on the air now, through the usual transmit checks; done: what to say then (0: nothing, nor why not) */
 static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 {
@@ -555,7 +647,7 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 	if (ok) {
 		if (!s_vmode)
 			line(118, "SENDING...", COLOR_TX);
-		RADIO_SendAfsk(f, n, PRE_FLAGS);
+		(void)send_afsk(f, n, PRE_FLAGS);
 		RADIO_EndTx();
 	}
 	gVfo.tx_tone = tone;
