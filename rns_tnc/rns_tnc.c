@@ -3,7 +3,9 @@
  *
  * A PC or phone runs RNS (Sideband) and speaks standard KISS over the programming
  * cable (app/serial.h: 115200 8N1, the SerialFeature_t session, SERIAL_RING bytes
- * of buffering). This app moves frames between that cable and the air:
+ * of buffering) or over the radio's BLE serial link (bt/bt.h: Nordic UART Service,
+ * 20-byte notifications). The link is an app option: key 4 swaps cable <-> BLE.
+ * This app moves frames between that host link and the air:
  *
  *   TX   KISS data frame -> CRC-16 FCS appended (local ax25_fcs) -> 40 ms quiet
  *        on the cable -> CSMA (RADIO_Carrier + persistence/slottime) ->
@@ -12,7 +14,8 @@
  *        workaround in send_afsk) + RADIO_EndTx.
  *   RX   FSKRX_Poll (the BK4819 packet modem, FCS already checked; mode 0 is
  *        Bell 202 1200/2200 with the TA1JS registers, mode 1 is FFSK
- *        1200/2400) -> KISS-escaped -> SerialFeature write to the host.
+ *        1200/2400) -> KISS-escaped -> host write (cable SerialFeature or
+ *        BLE BT_Send).
  *
  * Design notes:
  *   - Frames ride raw (no AX.25 header): AX25_RxBit validates only the HDLC
@@ -40,6 +43,12 @@
  *     frame has been transmitted or dropped, so the ring never overflows as
  *     long as the host paces its writes (the reference interface in host/
  *     sends <= 192 bytes per 20 ms).
+ *   - BLE uses the core's public Bluetooth API (BT_Init/BT_Send/BT_IsConnected,
+ *     bt/bt.h), which an app may call without an APP_BT flag. The receive
+ *     handler runs in the main loop (BTLE_Tick) and copies into a 256-byte
+ *     app ring; the tick feeds kiss_byte. Pair the PC once with the radio's
+ *     BLUETOOTH ON (menu) or BT SERIAL's 5 pairing mode; ENABLE_BT_PAIRED_ONLY
+ *     is on by default, so a paired host reconnects encrypted.
  *   - Foreground only: a background app has no serial session, so the modem
  *     runs while the app is open. Tune the radio to an amateur packet
  *     frequency first; the app uses the current VFO. leave() shuts the modem
@@ -48,11 +57,12 @@
 
 #include "app/userapp.h"
 #include "app/monitor.h"
+#include "bt/bt.h"
 #include "driver/bk4819.h"
 #include "radio/ax25.h"
 #include "radio/fskrx.h"
 
-#define APP_VERSION "0.3"
+#define APP_VERSION "0.4"
 
 #define AFSK_MARK_HZ  1200u                   /* Bell 202: mark 1200 Hz, space 2200 Hz */
 #define AFSK_SPACE_HZ 2200u
@@ -80,7 +90,9 @@
 #define PRE_MAX       150u                    /* ~1 s of preamble flags at most */
 #define RX_POLL_MAX   2u                      /* frames taken from FSKRX per tick */
 
-#define MODE_KEY      0x524E5331u             /* "RNS1", the kept RX mode */
+#define BT_RING       256u                    /* BLE receive ring, one KISS frame
+                                                 with escaping fits (host paces) */
+#define MODE_KEY      0x524E5331u             /* "RNS1", bit0 RX mode, bit1 BLE */
 
 /* Mode 0 is the BK4819 FSKRX Bell 202 set-up (REG_58 0x3FC3, 1200/2200 Hz);
  * mode 1 is the alternate FFSK 1200/2400 set-up. */
@@ -117,8 +129,15 @@ static uint16_t s_pos;
 static const SerialFeature_t *s_ser;     /* system's serial session, 0 when absent */
 static const char *s_why;                /* why the last frame was refused, on the screen */
 static bool     s_open, s_claimed, s_redraw;
+static uint8_t  s_link_seen = 0xFFu;     /* last link state drawn (title/status row) */
 static uint32_t s_last_rx;               /* gAppsUptimeMs of the last cable byte seen */
 static uint32_t s_rx, s_in, s_airframes, s_drops, s_denied, s_wfail;
+
+/* host link: cable (SerialFeature) or BLE NUS (BT_Init/BT_Send) */
+static bool     s_bt;
+static uint8_t  s_btrx[BT_RING];         /* bytes from the BLE receive handler */
+static volatile uint16_t s_bthead, s_bttail;
+static volatile bool s_btover;           /* ring overflow: resync at the next FEND */
 
 /* --------------------------------------------------------------- helpers */
 static const SerialFeature_t *serial(void)
@@ -168,9 +187,52 @@ static const StorageFeature_t *store(void)
     return st && st->size >= sizeof *st ? st : 0;
 }
 
+static void save_mode(void)
+{
+    const StorageFeature_t *st = store();
+    uint8_t m = (uint8_t)((s_rxmode & 1u) | (s_bt ? 2u : 0u));
+
+    if (st)                              /* the only flash write: on user action */
+        st->save(MODE_KEY, &m, 1);
+}
+
+static void kiss_reset(void)
+{
+    s_inframe = false;
+    s_gotcmd = false;
+    s_escd = false;
+    s_over = false;
+    s_skip = false;
+    s_pos = 0;
+    s_cmd = 0;
+    s_param = 0;
+}
+
+/* BLE receive handler (bt/bt.h): called from BTLE_Tick in the main loop.
+ * Only copies bytes; the tick drains the ring into kiss_byte. */
+static void bt_rx(const uint8_t *d, uint16_t n)
+{
+    if (s_btover)
+        return;
+    for (uint16_t i = 0; i < n; i++) {
+        uint16_t h = (uint16_t)((s_bthead + 1u) & (BT_RING - 1u));
+        if (h == s_bttail) {
+            s_btover = true;
+            return;
+        }
+        s_btrx[s_bthead] = d[i];
+        s_bthead = h;
+    }
+}
+
 /* --------------------------------------------------------- KISS to host */
 static void out_write(const uint8_t *b, unsigned n)
 {
+    if (s_bt) {
+        if (!BT_IsConnected() || BT_Send(b, (uint16_t)n) != 0)
+            s_wfail++;
+        return;
+    }
     if (!s_ser || s_ser->write(b, (uint16_t)n) != n)
         s_wfail++;
 }
@@ -555,13 +617,33 @@ static char *put_dbm(char *o, int dbm)
     return o;
 }
 
+static uint8_t link_state(void)
+{
+    if (s_bt)
+        return !BT_IsAvailable() ? 1u : BT_IsConnected() ? 2u : 3u;
+    return !s_ser ? 4u : s_claimed ? 5u : 6u;
+}
+
+static const char *link_title(void)
+{
+    if (s_bt) {
+        if (!BT_IsAvailable())
+            return "NO BLE";
+        return BT_IsConnected() ? "BLE OK" : "BLE ...";
+    }
+    if (!s_ser)
+        return "NO SER";
+    return s_claimed ? "CABLE" : "NO LINK";
+}
+
 static void draw(void)
 {
     char b[24], fb[12], *o;
     const FskRxStat_t *st = FSKRX_Stat();
     int dbm = (int)(RADIO_Rssi() / 2u) - 160;
+    const char *msg;
 
-    Clear("RNS TNC", !s_ser ? "NO SERIAL" : s_claimed ? "LINK" : "NO LINK");
+    Clear("RNS TNC", link_title());
 
     APPS_FormatMhz(fb, APP_Vfo()->freq);
     o = put_str(b, fb);
@@ -602,7 +684,14 @@ static void draw(void)
     o = put_u32(o, s_txtail_ms, 3);
     Print(5, b, C_GRAY);
 
-    Print(6, s_why ? s_why : "", s_why ? C_RED : C_GRAY);
+    msg = s_why;
+    if (!msg && s_bt) {
+        if (!BT_IsAvailable())
+            msg = "NO BLUETOOTH";
+        else if (!BT_IsConnected())
+            msg = "PAIR: BLUETOOTH ON";
+    }
+    Print(6, msg ? msg : "", s_why ? C_RED : C_GRAY);
 
     /* bottom left: FSKRX counters and a short key hint; the logo is on the right */
     o = put_str(b, "SYNC ");
@@ -611,7 +700,7 @@ static void draw(void)
     o = put_str(b, "BAD ");
     o = put_u32(o, st ? st->bad : 0u, 5);
     UI_PrintString(b, 2, 104, st && st->bad ? C_RED : C_GRAY, COLOR_BG, 1);
-    UI_PrintString("*MODE 5RDY 0CLR", 2, 115, C_INFO, COLOR_BG, 1);
+    UI_PrintString("4LNK *MODE 5RDY", 2, 115, C_INFO, COLOR_BG, 1);
 
     draw_logo();
 }
@@ -648,11 +737,23 @@ static void enter(void)
     s_wfail = 0;
     s_why = 0;
     s_rxmode = 0;
-    if (st && st->load(MODE_KEY, &m, 1) == 1)
+    s_bt = false;
+    s_link_seen = 0xFFu;
+    if (st && st->load(MODE_KEY, &m, 1) == 1) {
         s_rxmode = m & 1u;
+        s_bt = (m & 2u) != 0;
+    }
     s_ser = serial();
+    s_bthead = s_bttail = 0;
+    s_btover = false;
     s_last_rx = gAppsUptimeMs - 40u;     /* quiet before the first frame */
-    s_claimed = s_ser && s_ser->claim();
+    if (s_bt) {
+        s_claimed = false;
+        if (BT_IsAvailable())
+            BT_Init(bt_rx);
+    } else {
+        s_claimed = s_ser && s_ser->claim();
+    }
     FSKRX_Start(s_rxmode);
     s_redraw = true;
 }
@@ -665,10 +766,13 @@ static void leave(void)
 #if MON_ENABLE
     gMonApp = 0;
 #endif
+    if (s_bt && BT_IsAvailable())
+        BT_Init(0);                      /* core restarts the monitor link if BLUETOOTH ON */
     if (s_ser)
         s_ser->release();
     s_ser = 0;
     s_claimed = false;
+    s_bt = false;
     FSKRX_Stop();
 }
 
@@ -677,17 +781,36 @@ static AppsResult_t key(KEY_Code_t k)
     switch (k) {
         case KEY_EXIT:
             return APPS_EXIT;
-        case KEY_STAR: {
-            const StorageFeature_t *st = store();
+        case KEY_STAR:
             s_rxmode = (uint8_t)(s_rxmode ^ 1u);
             FSKRX_Start(s_rxmode);
-            if (st)                      /* the only flash write: on user action */
-                st->save(MODE_KEY, &s_rxmode, 1);
+            save_mode();
             s_redraw = true;
             break;
-        }
+        case KEY_4:                      /* host link: cable <-> BLE */
+            s_bthead = s_bttail = 0;
+            s_btover = false;
+            kiss_reset();
+            s_air = false;
+            if (s_bt) {
+                if (BT_IsAvailable())
+                    BT_Init(0);
+                s_bt = false;
+                s_claimed = s_ser && s_ser->claim();
+            } else {
+                if (s_ser && s_claimed)
+                    s_ser->release();
+                s_claimed = false;
+                s_bt = true;
+                if (BT_IsAvailable())
+                    BT_Init(bt_rx);
+            }
+            save_mode();
+            s_redraw = true;
+            break;
         case KEY_5:
-            kiss_ready();                /* resync a stalled host by hand */
+            if ((s_bt && BT_IsAvailable() && BT_IsConnected()) || (!s_bt && s_claimed))
+                kiss_ready();            /* resync a stalled host by hand */
             break;
         case KEY_0:
             s_rx = 0;
@@ -711,22 +834,54 @@ static AppsResult_t tick(bool full)
 
     if (!s_open)
         return APPS_STAY;
+    {
+        uint8_t ls = link_state();
+        if (ls != s_link_seen) {
+            s_link_seen = ls;
+            s_redraw = true;
+        }
+    }
     if (full || s_redraw) {
         draw();
         s_redraw = false;
     }
-    if (!s_claimed)
-        s_claimed = s_ser && s_ser->claim();   /* e.g. after a busy link clears */
-    if (!s_claimed)
-        return APPS_STAY;
+    if (s_bt) {
+        if (BT_IsAvailable())
+            BT_Init(bt_rx);              /* core's bg_tick may have lent it to the monitor */
+        if (!BT_IsConnected()) {
+            s_bthead = s_bttail = 0;
+            s_btover = false;
+            kiss_reset();
+            s_air = false;
+            return APPS_STAY;
+        }
+        if (s_btover) {                  /* lost a byte: resync at the next FEND */
+            s_bthead = s_bttail = 0;
+            s_btover = false;
+            kiss_reset();
+        } else if (s_bthead != s_bttail) {
+            uint16_t guard = BT_RING;
+            while (s_bthead != s_bttail && guard--) {
+                uint8_t b = s_btrx[s_bttail];
+                s_bttail = (uint16_t)((s_bttail + 1u) & (BT_RING - 1u));
+                kiss_byte(b);
+            }
+            s_last_rx = gAppsUptimeMs;
+        }
+    } else {
+        if (!s_claimed)
+            s_claimed = s_ser && s_ser->claim();   /* e.g. after a busy link clears */
+        if (!s_claimed)
+            return APPS_STAY;
 
-    for (round = 0; round < DRAIN_MAX; round++) {
-        uint16_t n = s_ser->read(rb, (uint16_t)sizeof rb), i;
-        if (n == 0u)
-            break;
-        s_last_rx = gAppsUptimeMs;
-        for (i = 0; i < n; i++)
-            kiss_byte(rb[i]);
+        for (round = 0; round < DRAIN_MAX; round++) {
+            uint16_t n = s_ser->read(rb, (uint16_t)sizeof rb), i;
+            if (n == 0u)
+                break;
+            s_last_rx = gAppsUptimeMs;
+            for (i = 0; i < n; i++)
+                kiss_byte(rb[i]);
+        }
     }
 
     if (s_air)
@@ -745,9 +900,12 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("RNS TNC", enter, key, tick, leave,
-         "HOST RUNS RNS + KISS\n"
-         "CABLE 115200 8N1\n"
-         "* RX 1200/2200/2400\n"
+         "HOST RNS + KISS 224 MTU\n"
+         "CABLE 115200 8N1 OR BLE\n"
+         "* RX 1200/2200 / 2400\n"
+         "4 CABLE <-> BLE LINK\n"
          "5 SEND READY TO HOST\n"
          "0 RESET COUNTERS\n"
+         "BLE: PAIR ONCE WITH\n"
+         "BLUETOOTH ON (CODE)\n"
          "EXIT BACK");

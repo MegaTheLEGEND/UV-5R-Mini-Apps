@@ -7,7 +7,8 @@ packets over AFSK on the air. Proposal and feasibility analysis:
 
 ```
 PC / phone (RNS, Sideband)
-      │  KISS over the programming cable, 115200 8N1
+      │  KISS over the programming cable (115200 8N1)
+      │  or the radio's Bluetooth LE serial link (Nordic UART)
       ▼
 UV-5R Mini: RNS TNC app ── CSMA, HDLC flags, NRZI, CRC-16 FCS
       ▼
@@ -29,23 +30,35 @@ config option, and each frame leaves in a single serial burst).
 1. Build and install the app with the web builder ("Make an app"), or flash a
    system build that includes it.
 2. Tune the radio to your packet frequency (the app uses the current VFO).
-3. Connect the programming cable and open **RNS TNC** from the apps menu.
+3. Open **RNS TNC** from the apps menu. Connect the programming cable, or
+   press `4` to switch the host link to **Bluetooth LE** (the setting is kept
+   in appdata with the RX mode).
+4. BLE once: pair the PC or phone with the radio — MENU → BLUETOOTH →
+   BLUETOOTH ON (type the six-digit `CODE` shown on the main screen), or use
+   BT SERIAL's `5` pairing mode. With the default firmware
+   (`ENABLE_BT_PAIRED_ONLY=1`) only a paired host is accepted; after pairing
+   it reconnects encrypted without the code. The app screen shows `BLE ...`
+   while advertising (`PAIR: BLUETOOTH ON` on the status row), then `BLE OK`
+   when the host is connected.
 
 | Key | Action |
 |---|---|
-| `*` | RX modem mode Bell 202 1200/2200 ↔ FFSK 1200/2400 (saved in appdata, the only flash write) |
+| `4` | host link: programming cable ↔ Bluetooth LE (saved in appdata) |
+| `*` | RX modem mode Bell 202 1200/2200 ↔ FFSK 1200/2400 (saved in appdata) |
 | `5` | send KISS READY to the host by hand (resync a stalled host) |
 | `0` | reset counters |
-| `EXIT` | close the app (modem stops: a background app has no serial session) |
+| `EXIT` | close the app (modem stops; BLE is stopped unless BLUETOOTH ON keeps the link) |
 
-The screen shows the current VFO frequency and RX mode (`144.390  RX
-1200/2200`), the state (`IDLE` / `CSMA WAIT`) with RSSI, the frame counters
-(`RX` from the air, `TX` transmitted, `IN` KISS frames accepted from the host,
-`DRP` dropped, `DEN` TX denied, `WFAIL` cable write failures), the KISS
-parameters (`TD/P/SL/T`), the BK4819 FSKRX `SYNC`/`BAD` counters, and the
-Reticulum logo at the bottom right. With the cable monitor open, `!app stat`
-prints the full BK4819 FSKRX counters (`syncs done words frames bad order`) and
-`!app raw` the last 32 FIFO words, for bench diagnostics.
+The screen title shows the link (`CABLE`, `BLE OK`, `BLE ...` or `NO LINK`),
+the current VFO frequency and RX mode (`144.390  RX 1200/2200`), the state
+(`IDLE` / `CSMA WAIT`) with RSSI, the frame counters (`RX` from the air, `TX`
+transmitted, `IN` KISS frames accepted from the host, `DRP` dropped, `DEN` TX
+denied, `WFAIL` host write failures on cable or BLE), the KISS parameters
+(`TD/P/SL/T`), the BK4819 FSKRX `SYNC`/`BAD` counters, and the Reticulum logo
+at the bottom right. In BLE wait the status row says `PAIR: BLUETOOTH ON`.
+With the cable monitor open, `!app stat` prints the full BK4819 FSKRX counters
+(`syncs done words frames bad order`) and `!app raw` the last 32 FIFO words,
+for bench diagnostics.
 
 ## Host side (in `host/`)
 
@@ -64,22 +77,47 @@ prints the full BK4819 FSKRX counters (`syncs done words frames bad order`) and
   flow control so exactly one frame is in flight. `id_callsign`/`id_interval`
   send a station ID beacon for ham licensing. On Android, subclass and
   override `_open_serial()` to plug in `usb-serial-for-android`.
+* `ble_bridge.py` — PC bridge for the app's BLE option: connects to the radio's
+  Nordic UART Service with `bleak` (`pip install bleak`) and exposes it as a
+  TCP port (`127.0.0.1:5005`). Pair the PC once first (step 4 above), then:
+
+```
+python3 ble_bridge.py --scan            # list radios with the NUS service
+python3 ble_bridge.py                   # bridge localhost:5005
+```
+
+  In the RNS config use `port = socket://127.0.0.1:5005`; `UV5RInterface`
+  opens it with `pyserial.serial_for_url` and the KISS/READY flow is the same.
+  The BLE link carries 20-byte notifications (ATT MTU 23) (ATT MTU 23).
 * `tnc_probe.py` — bench tool that speaks plain KISS without RNS: sets the TNC
   parameters, transmits an AX.25 UI test frame (the radio appends the FCS, so
-  direwolf or another receiver can verify it), and prints everything received:
+  direwolf or another receiver can verify it), and prints everything received.
+  It accepts a serial device or a pyserial URL (the BLE bridge):
 
 ```
 python3 tnc_probe.py --port /dev/ttyUSB0 --call N0CALL-1 --repeat 5
 python3 tnc_probe.py --port /dev/ttyUSB0 --listen-only
+python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
 ```
 
 ## Why it is built like this
 
 * **RAM only, no flash wear**: the KISS payload + FCS never exceeds 226 B
   because the host caps the MTU at 224, so frames live
-  in RAM; the 1-byte RX mode is the only thing ever saved (on user action).
-  Per-packet flash writes would exhaust a sector in hours-to-days — see the
-  wear analysis in [UV-5R-Mini-Apps issue #16](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/issues/16).
+  in RAM; the 1-byte appdata setting (RX mode + cable/BLE choice) is the only
+  thing ever saved (on user action). Per-packet flash writes would exhaust a
+  sector in hours-to-days — see the wear analysis in
+  [UV-5R-Mini-Apps issue #16](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/issues/16).
+* **BLE option without firmware changes**: key `4` switches to the core's
+  existing BLE serial service (`bt/bt.h`: `BT_Init`, `BT_Send`,
+  `BT_IsConnected`; Nordic UART Service, same as BT SERIAL/BT CHIRP). The
+  receive callback copies into a 256-byte app ring drained in the tick, so
+  `BT_Send`/`BTLE_Tick` re-entry cannot corrupt the KISS parser. The app stays
+  in the APPS section (no `APP_BT` flag); it calls `BT_Init(bt_rx)` every tick
+  while BLE is selected, so it also keeps the handler if BLUETOOTH ON lends
+  the link to the core monitor between ticks. Flow control is unchanged: one
+  KISS frame in flight, the radio answers READY when it is on the air or
+  dropped.
 * **One frame in flight**: with flow control the host waits for READY after
   each frame; drops (busy/oversize) also answer READY, so the host can never
   deadlock against the radio.
@@ -106,7 +144,8 @@ the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_RE
   host stubs (`tests/`, `tests/stubs/`, `src/`), on the current `main` and on
   `v1.0.22`, the oldest system with the serial feature and `RADIO_TxRefusal`
   in its `modules.def`.
-* Static RAM 384 B of the 1536 B an app gets (the frame buffer is 256 B).
+* Static RAM about 650 B of the 1536 B an app gets (256 B frame buffer +
+  256 B BLE receive ring + state), no malloc.
 * The app renders with the firmware's own preview harness
   (`tests/extra_preview.c`, a stand-in LCD): title, `LINK`, frequency and mode
   (`145.520  RX 1200/2200` in the harness), RSSI, RX/TX/IN/DRP/DEN/WFAIL
@@ -122,6 +161,26 @@ the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_RE
   control): announce, link request/proof, packets up to the negotiated 143 B
   link MDU and a 1000 B resource transfer all pass, every KISS frame ≤ 211 B;
   link MTU negotiation signals 224 (`FIXED_MTU`).
+* **BLE app link build** (2026-12-20): built against the firmware headers with
+  the site wasm toolchain and clean under `gcc -std=c11 -Wall -Wextra` on the
+  current tree and on `v1.0.22`; preview harness shows `CABLE`/`BLE ...`,
+  `PAIR: BLUETOOTH ON`, and the updated key hints.
+* **Hardware BLE host link** (2026-12-20, same UV-5R Mini NRFB unit, firmware
+  `v1.0.26-web-9269a36c-cbcbdbe`, no firmware change): paired the PC (Linux
+  BlueZ) once with MENU → BLUETOOTH → BLUETOOTH ON (`CODE nnnnnn` on the main
+  screen); the app in BLE mode showed `BLE OK` when `ble_bridge.py` connected
+  to the Nordic UART Service. Host→radio: `tnc_probe.py --port
+  socket://127.0.0.1:5005` set the four KISS parameters and sent a 24 B AX.25
+  UI frame; the app showed `IN 000001`, `TX 000001`, `WFAIL 00000`, the host
+  received `READY 0x01` (`C0 0F 01 C0`), and a HackRF capture at 144.390 MHz
+  decoded the frame (`CQ > LU9XYZ-1`, info `BLE TEST`, FCS `0x1741`). Radio→host:
+  a 38 B Bell 202 AX.25 frame sent from the HackRF was received by the radio
+  (`RX 000003`) and delivered over BLE as three complete KISS frames to the
+  bridge, with `WFAIL 00000`. After pairing, with BLUETOOTH OFF in the menu
+  the app still started the BLE link and the paired PC reconnected; the title
+  changed `BLE ...` → `BLE OK` → `BLE ...` as the bridge connected/stopped.
+  BLE throughput/latency for full 224 B frames and other firmware/hardware
+  revisions were not bench-tested.
 * **Hardware serial/KISS path** (UV-5R Mini running the app, `/dev/ttyUSB0`,
   2026-12-16): the four TNC parameter frames are accepted silently; a 24 B KISS
   frame gets `READY 0x01` after 0.81 s and a 224 B frame after 1.98 s (on-air
@@ -213,7 +272,13 @@ reliability work. Bench sequence:
 * `system: 1.0.22` is the oldest system with the serial feature table
   (`SYS_FEATURE_SERIAL`) and `RADIO_TxRefusal` in `modules.def`; the app
   compiles against those headers, and not against 1.0.20's.
+* BLE is an in-app option (key 4), not a second app: it uses the public
+  `bt/bt.h` functions already in `modules.def` since 1.0.22, so no firmware
+  change is needed. Pairing is deliberately left to the firmware's own
+  BLUETOOTH ON / BT SERIAL flow: a third-party app's pairing mode would be
+  closed by the core's passkey display (`bt_pair_tick` only exempts built-in
+  BT SERIAL/BT CHIRP), so the app asks the user to pair once in the menu and
+  reconnects encrypted afterwards.
 * If the core's cable interlock turns out to block an app's own TX on a real
   radio (it does not in the emulator: the session claims the cable and the app
-  keys the radio), a Bluetooth-serial variant (like BT SERIAL) would sidestep
-  it entirely.
+  keys the radio), the BLE option sidesteps it entirely.
