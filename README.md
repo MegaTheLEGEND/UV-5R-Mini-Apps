@@ -19,6 +19,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [DODGE](dodge) | a game | Games |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
 | [LEVEL](level) | signal levels, to compare antennas | Tools |
+| [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
