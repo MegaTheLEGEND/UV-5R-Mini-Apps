@@ -22,6 +22,8 @@
 #          interface_enabled = True
 #          port = /dev/ttyUSB0
 #          speed = 115200
+#      Cable uses the serial device; the app's BLE option uses ble_bridge.py:
+#        port = socket://127.0.0.1:5005
 #   3. Programmatic instantiation also works (Transport.add_interface,
 #      RNS/Transport.py:714):
 #        i = UV5RInterface(RNS.Transport, {"name": "uv5r", "port": "/dev/ttyUSB0"})
@@ -149,8 +151,11 @@ class UV5RInterface(Interface):
 
     def _open_serial(self, port, speed):
         import serial as pyserial     # pyserial, PC only
-        self.serial = pyserial.Serial(
-            port, speed, bytesize=8, parity="N", stopbits=1, timeout=0.05)
+        kw = dict(bytesize=8, parity="N", stopbits=1, timeout=0.05)
+        if "://" in port:             # e.g. socket://127.0.0.1:5005 (BLE bridge)
+            self.serial = pyserial.serial_for_url(port, speed, **kw)
+        else:
+            self.serial = pyserial.Serial(port, speed, **kw)
         self.online = True
 
     def _id_loop(self):
