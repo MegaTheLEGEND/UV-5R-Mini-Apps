@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Bridge the UV-5R Mini RNS TNC BLE serial link (Nordic UART Service) to TCP.
 
-The radio app "RNS TNC" has a cable link and a Bluetooth LE link. Switch it to
-BLE with key 4; it then advertises the Nordic UART Service over the radio's
-BLE controller (bt/bt.h: 20-byte notifications, ATT MTU 23). Pair the PC once
+The radio app "RNS TNC" has two host links: the programming cable and a
+Bluetooth LE serial link. Press 4 until the title shows BLE (4 swaps CABLE
+and BLE); it then advertises the Nordic UART Service over the radio's BLE
+controller (bt/bt.h: 20-byte notifications, ATT MTU 23). Pair the PC once
 with the radio first (MENU -> BLUETOOTH -> BLUETOOTH ON, or BT SERIAL's 5;
 type the six digits shown on the radio). Only paired hosts are accepted by the
 default firmware (ENABLE_BT_PAIRED_ONLY=1).

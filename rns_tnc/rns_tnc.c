@@ -1,10 +1,12 @@
-/* Open-UV5R-Mini: RNS TNC — a KISS modem for Reticulum. Proposal and green
- * light: MegaTheLEGEND/UV-5R-Mini-Apps issue #16 ("[PROPOSAL] RNS-TNC app").
+/* Open-UV5R-Mini: RNS TNC — a KISS modem for Reticulum. Proposal and green light:
+ * MegaTheLEGEND/UV-5R-Mini-Apps issue #16 ("[PROPOSAL] RNS-TNC app").
  *
- * A PC or phone runs RNS (Sideband) and speaks standard KISS over the programming
- * cable (app/serial.h: 115200 8N1, the SerialFeature_t session, SERIAL_RING bytes
- * of buffering) or over the radio's BLE serial link (bt/bt.h: Nordic UART Service,
- * 20-byte notifications). The link is an app option: key 4 swaps cable <-> BLE.
+ * A PC or phone runs Reticulum (Sideband, LXMF) and speaks standard KISS over the programming cable
+ * (app/serial.h: 115200 8N1, the SerialFeature_t session, SERIAL_RING bytes of buffering) or over the radio's
+ * BLE serial link (bt/bt.h: Nordic UART Service, 20-byte notifications). Key 4 swaps cable <-> BLE.
+ * The app-side 1200/2200 receive decoder (2x sampling, long windows, own HDLC/FCS decoder and FX.25 repair) is
+ * from TNC BLE 0.6 by KD8IAY (@jpontius), folded into RNS TNC; the APRS phone GATT link of that fork is not
+ * part of this app (APRS is a separate app). The detailed design notes are kept below.
  * This app moves frames between that host link and the air:
  *
  *   TX   KISS data frame -> CRC-16 FCS appended (local ax25_fcs) -> 40 ms quiet
@@ -12,10 +14,12 @@
  *        RADIO_TxRefusal gate -> RADIO_StartTx + own Bell 202 AFSK keying
  *        (1200/2200 through the BK4819 single-tone generator, see the NRFB
  *        workaround in send_afsk) + RADIO_EndTx.
- *   RX   FSKRX_Poll (the BK4819 packet modem, FCS already checked; mode 0 is
- *        Bell 202 1200/2200 with the TA1JS registers, mode 1 is FFSK
- *        1200/2400) -> KISS-escaped -> host write (cable SerialFeature or
- *        BLE BT_Send).
+ *   RX   1200/2200 (mode 0): the BK4819 FSK modem only samples (bit clock at
+ *        2400, ~2 kB windows, synced on the flags); the app decodes both
+ *        sample streams (NRZI, HDLC, FCS) and mends FX.25 blocks (RS), see
+ *        dx_* and fx_*. 1200/2400 (mode 1): FSKRX_Poll, the firmware's own
+ *        decoder. Either -> KISS-escaped -> host write (cable SerialFeature
+ *        or BLE BT_Send).
  *
  * Design notes:
  *   - Frames ride raw (no AX.25 header): AX25_RxBit validates only the HDLC
@@ -61,8 +65,9 @@
 #include "driver/bk4819.h"
 #include "radio/ax25.h"
 #include "radio/fskrx.h"
+#include "app/scratch.h"
 
-#define APP_VERSION "0.4"
+#define APP_VERSION "0.5"
 
 #define AFSK_MARK_HZ  1200u                   /* Bell 202: mark 1200 Hz, space 2200 Hz */
 #define AFSK_SPACE_HZ 2200u
@@ -112,6 +117,12 @@ static uint16_t s_len;                   /* air length incl FCS, while s_air */
 static bool     s_air;                   /* a frame is queued for the air */
 static uint32_t s_next_check;            /* the next CSMA slot to test */
 
+static void dx_reset(void);
+/* 1200/2200 receive (the app's own, see dx_*): the chip samples at 2400 (REG_72), in ~2 kB windows (REG_5D bits 7-5),
+ * synced on the flags as they look at 2400 (FFFC). 1200/2400 keeps the firmware's own receive. */
+static uint8_t  s_os;                    /* 1: the app's receive is on (1200/2200), 0: the firmware's */
+static uint16_t s_fxfix;                 /* FX.25: bytes mended */
+#define SY_FLAGS 0xFFFCu                 /* two flags at 2 samples a bit */
 static uint8_t  s_rxmode;                /* 0: Bell 202 1200/2200, 1: FFSK 1200/2400 */
 
 /* KISS parameters, set by the host (defaults until then) */
@@ -700,12 +711,22 @@ static void draw(void)
     o = put_str(b, "BAD ");
     o = put_u32(o, st ? st->bad : 0u, 5);
     UI_PrintString(b, 2, 104, st && st->bad ? C_RED : C_GRAY, COLOR_BG, 1);
-    UI_PrintString("4LNK *MODE 5RDY", 2, 115, C_INFO, COLOR_BG, 1);
+    o = put_str(b, "FX25 FIX ");
+    o = put_u32(o, s_fxfix, 5);
+    UI_PrintString(b, 2, 115, C_GRAY, COLOR_BG, 1);
 
     draw_logo();
 }
 
 /* ------------------------------------------------------------ app hooks */
+static void rx_arm(void)
+{
+    s_os = s_rxmode == 0u;
+    dx_reset();
+    FSKRX_Start(s_rxmode);
+    FSKRX_SetSync(s_os ? SY_FLAGS : 0u, s_os ? SY_FLAGS : 0u);   /* 0: the firmware's own */
+}
+
 static void enter(void)
 {
     const StorageFeature_t *st = store();
@@ -754,7 +775,7 @@ static void enter(void)
     } else {
         s_claimed = s_ser && s_ser->claim();
     }
-    FSKRX_Start(s_rxmode);
+    rx_arm();
     s_redraw = true;
 }
 
@@ -763,6 +784,10 @@ static void leave(void)
     /* the app may keep ticking in the background: stay inert and give the
      * radio back (a background app has no serial session anyway) */
     s_open = false;
+    if (s_os) {                          /* give the firmware its own sync word back */
+        s_os = 0;
+        FSKRX_SetSync(0, 0);
+    }
 #if MON_ENABLE
     gMonApp = 0;
 #endif
@@ -783,14 +808,17 @@ static AppsResult_t key(KEY_Code_t k)
             return APPS_EXIT;
         case KEY_STAR:
             s_rxmode = (uint8_t)(s_rxmode ^ 1u);
-            FSKRX_Start(s_rxmode);
+            rx_arm();
             save_mode();
             s_redraw = true;
             break;
-        case KEY_4:                      /* host link: cable <-> BLE */
+        case KEY_4: {                    /* host link: cable <-> BLE */
+            uint8_t rm = s_rxmode;           /* kiss_reset reloads the saved mode: keep the one on screen */
             s_bthead = s_bttail = 0;
             s_btover = false;
             kiss_reset();
+            s_rxmode = rm;
+            rx_arm();
             s_air = false;
             if (s_bt) {
                 if (BT_IsAvailable())
@@ -808,6 +836,7 @@ static AppsResult_t key(KEY_Code_t k)
             save_mode();
             s_redraw = true;
             break;
+        }
         case KEY_5:
             if ((s_bt && BT_IsAvailable() && BT_IsConnected()) || (!s_bt && s_claimed))
                 kiss_ready();            /* resync a stalled host by hand */
@@ -827,6 +856,414 @@ static AppsResult_t key(KEY_Code_t k)
     return APPS_STAY;
 }
 
+/* The firmware writes its own REG_72 (1200 bit clock) and REG_5D (250-byte window) at every arm: put ours in then and
+ * restart the receive FIFO. Never mid-window: once our long window is set this is a no-op until the next arm. */
+static void rx_patch(void)
+{
+    uint16_t r = BK4819_ReadRegister(0x58), r59;
+    uint16_t d = BK4819_ReadRegister(0x5D), c = BK4819_ReadRegister(0x72);
+
+    if (!s_os || !(r & 1u))
+        return;                          /* not ours, or FSK receive not on */
+    if ((d & 0x00E0u) == 0x00E0u && c == 24778u)
+        return;
+    r59 = (uint16_t)(BK4819_ReadRegister(0x59) & 0x00FFu);
+    BK4819_WriteRegister(0x72, 24778u);  /* 2400: two samples a bit */
+    BK4819_WriteRegister(0x5D, (uint16_t)(d | 0x00E0u));
+    BK4819_WriteRegister(0x59, (uint16_t)(0x4000u | r59));
+    BK4819_WriteRegister(0x59, (uint16_t)(0x1000u | r59));
+}
+
+/* ---- 2 samples a bit: the chip's bit clock runs free from the sync it found in noise, so at 1200 its samples
+ * land anywhere in our bits. At 2400 one of the two sample streams is always near the middle of the bits: both are
+ * decoded here (NRZI, flags, bit stuffing, FCS), the first good copy of a frame goes to the host. */
+#define DX_MAX   332u                    /* longest frame kept, FCS included */
+#define DX_AT    0u                      /* in the scratch RAM */
+typedef struct {
+    uint8_t  lvl, ones, ok;
+    uint16_t nb;                         /* bits collected since the last flag */
+    uint8_t  buf[DX_MAX];
+} Dx_t;
+static Dx_t    *s_dx;                    /* [4] in the scratch RAM, 0 if there is no room */
+static uint8_t  s_dxph;                  /* which stream the next sample goes to */
+static uint16_t s_dxlast;                /* FCS of the last frame sent, and when */
+static uint32_t s_dxms;
+static uint32_t s_flagms;                /* last time two flags came back to back: a transmission is on */
+
+/* ---- FX.25 (direwolf's): after the flags a 64-bit tag names the Reed-Solomon code, then n bytes (the bit-stuffed
+ * AX.25 frame and flags, then n-k check bytes), each low bit first, NRZI like the rest. The check bytes mend up to
+ * (n-k)/2 bad bytes; the mended bytes go through a frame decoder of their own. GF(256), 0x11d, fcr 1, prim 1. */
+#define FX_AT    ((DX_AT + 5u * sizeof(Dx_t) + 3u) & ~3u)
+#define FX_NT    11u
+static const uint32_t FX_TLO[FX_NT] = { 0x8A532F3Eu, 0x00CC8FDEu, 0xF3D9B09Eu, 0x369660EEu, 0xC5835FAEu, 0x4F1CFF4Eu,
+                                        0xBC09C00Eu, 0x2DBB1776u, 0xDEAE2836u, 0x543188D6u, 0xA724B796u };
+static const uint32_t FX_THI[FX_NT] = { 0xB74DB7DFu, 0x26FF60A6u, 0xC7DC0508u, 0x8F056EB4u, 0x6E260B1Au, 0xFF94DC63u,
+                                        0x1EB7B9CDu, 0xDBF869BDu, 0x3ADB0C13u, 0xAB69DB6Au, 0x4A4ABEC4u };
+static const uint8_t  FX_N[FX_NT] = { 255, 144, 80, 48, 255, 160, 96, 64, 255, 192, 128 };
+static const uint8_t  FX_K[FX_NT] = { 239, 128, 64, 32, 223, 128, 64, 32, 191, 128, 64 };
+typedef struct {
+    uint32_t lo, hi;                     /* the last 64 bits, the newest at the top of hi */
+    uint8_t  cnt, n, k, on;
+    uint16_t got;                        /* bits of the block so far */
+    uint8_t  blk[256];
+} Fx_t;
+typedef struct {
+    uint8_t alpha[256], index[256];
+    uint8_t lambda[65], s[64], b[65], t[65], omega[65], reg[65], root[64], loc[64];
+} Rs_t;
+static Fx_t    *s_fx;                    /* [4] */
+static Rs_t    *s_rs;
+static Dx_t    *s_fxdx;                  /* the frame decoder for mended blocks */
+
+static unsigned pop32(uint32_t v)
+{
+    v = v - ((v >> 1) & 0x55555555u);
+    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+    return (((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;
+}
+
+static int rs_mod(int x)
+{
+    while (x >= 255) {
+        x -= 255;
+        x = (x >> 8) + (x & 255);
+    }
+    return x;
+}
+
+static void rs_init(Rs_t *r)
+{
+    unsigned sr = 1;
+    r->index[0] = 255;                   /* A0: log of zero */
+    for (unsigned i = 0; i < 255u; i++) {
+        r->index[sr] = (uint8_t)i;
+        r->alpha[i] = (uint8_t)sr;
+        sr <<= 1;
+        if (sr & 0x100u)
+            sr ^= 0x11Du;
+    }
+    r->alpha[255] = 0;
+}
+
+/* Karn's decode_rs on a full 255-byte block with nr check bytes at the end: mends it in place; bytes mended, or -1.
+ * Bytes zlo..zhi-1 are padding the sender left as zeros: a "mend" there means the block is beyond repair. */
+static int rs_decode(uint8_t *data, unsigned nr, unsigned zlo, unsigned zhi)
+{
+    Rs_t *R = s_rs;
+    const unsigned n = 255u;
+    int i, j, r, k, el, deg_lambda, deg_omega, count, syn = 0;
+    unsigned q, tmp, num1, num2, den, discr;
+
+    for (i = 0; i < (int)nr; i++)
+        R->s[i] = data[0];
+    for (j = 1; j < (int)n; j++)
+        for (i = 0; i < (int)nr; i++)
+            R->s[i] = R->s[i] == 0 ? data[j]
+                    : (uint8_t)(data[j] ^ R->alpha[rs_mod(R->index[R->s[i]] + (1 + i))]);
+    for (i = 0; i < (int)nr; i++) {
+        syn |= R->s[i];
+        R->s[i] = R->index[R->s[i]];
+    }
+    if (!syn)
+        return 0;
+    memset(&R->lambda[1], 0, nr);
+    R->lambda[0] = 1;
+    for (i = 0; i <= (int)nr; i++)
+        R->b[i] = R->index[R->lambda[i]];
+    r = 0;
+    el = 0;
+    while (++r <= (int)nr) {
+        discr = 0;
+        for (i = 0; i < r; i++)
+            if (R->lambda[i] != 0 && R->s[r - i - 1] != 255)
+                discr ^= R->alpha[rs_mod(R->index[R->lambda[i]] + R->s[r - i - 1])];
+        discr = R->index[discr];
+        if (discr == 255) {
+            for (i = (int)nr; i > 0; i--)
+                R->b[i] = R->b[i - 1];
+            R->b[0] = 255;
+        } else {
+            R->t[0] = R->lambda[0];
+            for (i = 0; i < (int)nr; i++)
+                R->t[i + 1] = R->b[i] != 255 ? (uint8_t)(R->lambda[i + 1] ^ R->alpha[rs_mod((int)discr + R->b[i])])
+                                             : R->lambda[i + 1];
+            if (2 * el <= r - 1) {
+                el = r - el;
+                for (i = 0; i <= (int)nr; i++)
+                    R->b[i] = R->lambda[i] == 0 ? 255
+                            : (uint8_t)rs_mod(R->index[R->lambda[i]] - (int)discr + 255);
+            } else {
+                for (i = (int)nr; i > 0; i--)
+                    R->b[i] = R->b[i - 1];
+                R->b[0] = 255;
+            }
+            memcpy(R->lambda, R->t, nr + 1u);
+        }
+    }
+    deg_lambda = 0;
+    for (i = 0; i <= (int)nr; i++) {
+        R->lambda[i] = R->index[R->lambda[i]];
+        if (R->lambda[i] != 255)
+            deg_lambda = i;
+    }
+    memcpy(&R->reg[1], &R->lambda[1], nr);
+    count = 0;
+    for (i = 1, k = 0; i <= 255; i++, k = rs_mod(k + 1)) {
+        q = 1;
+        for (j = deg_lambda; j > 0; j--)
+            if (R->reg[j] != 255) {
+                R->reg[j] = (uint8_t)rs_mod(R->reg[j] + j);
+                q ^= R->alpha[R->reg[j]];
+            }
+        if (q)
+            continue;
+        R->root[count] = (uint8_t)i;
+        R->loc[count] = (uint8_t)k;
+        if (++count == deg_lambda)
+            break;
+    }
+    if (deg_lambda != count)
+        return -1;
+    deg_omega = deg_lambda - 1;
+    for (i = 0; i <= deg_omega; i++) {
+        tmp = 0;
+        for (j = i; j >= 0; j--)
+            if (R->s[i - j] != 255 && R->lambda[j] != 255)
+                tmp ^= R->alpha[rs_mod(R->s[i - j] + R->lambda[j])];
+        R->omega[i] = R->index[tmp];
+    }
+    for (j = count - 1; j >= 0; j--) {
+        num1 = 0;
+        for (i = deg_omega; i >= 0; i--)
+            if (R->omega[i] != 255)
+                num1 ^= R->alpha[rs_mod(R->omega[i] + i * R->root[j])];
+        num2 = R->alpha[rs_mod(R->root[j] * 0 + 255)];          /* fcr 1: root^(fcr-1) = 1 */
+        den = 0;
+        for (i = (deg_lambda < (int)nr - 1 ? deg_lambda : (int)nr - 1) & ~1; i >= 0; i -= 2)
+            if (R->lambda[i + 1] != 255)
+                den ^= R->alpha[rs_mod(R->lambda[i + 1] + i * R->root[j])];
+        if (!den)
+            return -1;
+        if (R->loc[j] >= zlo && R->loc[j] < zhi)
+            return -1;
+        if (num1)
+            data[R->loc[j]] ^= R->alpha[rs_mod(R->index[num1] + R->index[num2] + 255 - R->index[den])];
+    }
+    return count;
+}
+
+static void dx_bit(Dx_t *x, uint8_t bit);
+
+static void fx_block(Fx_t *f)
+{
+    /* direwolf's layout: k bytes, then zeros up to 255 - (n - k), then the n - k check bytes */
+    const unsigned nr = (unsigned)(f->n - f->k), zhi = 255u - nr;
+    for (unsigned i = nr; i-- > 0u; )
+        f->blk[zhi + i] = f->blk[f->k + i];
+    for (unsigned i = f->k; i < zhi; i++)
+        f->blk[i] = 0;
+    int fixed = rs_decode(f->blk, nr, f->k, zhi);
+    if (fixed > 0)
+        s_fxfix = (uint16_t)(s_fxfix + (unsigned)fixed);
+    s_fxdx->ok = 0;
+    s_fxdx->ones = 0;
+    s_fxdx->nb = 0;
+    for (unsigned i = 0; i < f->k; i++)
+        for (unsigned b = 0; b < 8u; b++)
+            dx_bit(s_fxdx, (uint8_t)((f->blk[i] >> b) & 1u));
+}
+
+static void fx_bit(Fx_t *f, uint8_t bit)
+{
+    if (f->on) {
+        if (!(f->got & 7u))
+            f->blk[f->got >> 3] = 0;
+        f->blk[f->got >> 3] |= (uint8_t)(bit << (f->got & 7u));
+        if (++f->got >= (uint16_t)f->n * 8u) {
+            f->on = 0;
+            f->cnt = 0;
+            fx_block(f);
+        }
+        return;
+    }
+    f->lo = (f->lo >> 1) | (f->hi << 31);
+    f->hi = (f->hi >> 1) | ((uint32_t)bit << 31);
+    if (f->cnt < 64u) {
+        f->cnt++;
+        return;
+    }
+    for (unsigned i = 0; i < FX_NT; i++) {
+        unsigned d = pop32(f->lo ^ FX_TLO[i]);
+        if (d > 8u)
+            continue;
+        d += pop32(f->hi ^ FX_THI[i]);
+        if (d > 8u)
+            continue;
+        f->n = FX_N[i];
+        f->k = FX_K[i];
+        f->got = 0;
+        f->on = 1;
+        return;
+    }
+}
+
+static void dx_reset(void)
+{
+    if (!s_dx) {
+        uint32_t len = 0;
+        uint8_t *m = SCRATCH_Get(&len);
+        if (!m || len < FX_AT + 4u * sizeof(Fx_t) + sizeof(Rs_t))
+            return;
+        s_dx = (Dx_t *)(m + DX_AT);
+        s_fxdx = &s_dx[4];
+        s_fx = (Fx_t *)(m + FX_AT);
+        s_rs = (Rs_t *)(m + FX_AT + 4u * sizeof(Fx_t));
+        rs_init(s_rs);
+    }
+    for (unsigned k = 0; k < 4u; k++) {
+        s_fx[k].on = 0;
+        s_fx[k].cnt = 0;
+        s_dx[k].ones = 0;
+        s_dx[k].ok = 0;
+        s_dx[k].nb = 0;
+    }
+    s_dxph = 0;
+}
+
+static void dx_frame(Dx_t *x, unsigned nbytes)
+{
+    uint16_t f;
+    uint32_t now;
+
+    if (nbytes < 18u)
+        return;
+    f = ax25_fcs(x->buf, nbytes - 2u);
+    if (f != (uint16_t)(x->buf[nbytes - 2u] | (x->buf[nbytes - 1u] << 8)))
+        return;
+    now = SYSTEM_Ms();
+    if (f == s_dxlast && now - s_dxms < 3000u)
+        return;                          /* the other stream's copy */
+    s_dxlast = f;
+    s_dxms = now;
+    s_rx++;
+    kiss_send(x->buf, nbytes - 2u);
+    s_redraw = true;
+}
+
+static void dx_bit(Dx_t *x, uint8_t bit)
+{
+    if (bit) {
+        if (x->ones < 7u)
+            x->ones++;
+        if (x->ones >= 7u) {
+            x->ok = 0;                   /* 7 ones: not a frame, wait for a flag */
+            return;
+        }
+        if (x->ok) {
+            if (x->nb >= DX_MAX * 8u) {
+                x->ok = 0;
+                return;
+            }
+            if (!(x->nb & 7u))
+                x->buf[x->nb >> 3] = 0;
+            x->buf[x->nb >> 3] |= (uint8_t)(1u << (x->nb & 7u));
+            x->nb++;
+        }
+        return;
+    }
+    if (x->ones == 5u) {                 /* a stuffed 0 */
+        x->ones = 0;
+        return;
+    }
+    if (x->ones == 6u) {                 /* a flag: what came before it is a frame, if it fits */
+        if (x->ok && x->nb == 7u)
+            s_flagms = SYSTEM_Ms();      /* flag right after flag: a preamble or a frame's end */
+        if (x->ok && x->nb >= 7u && !((x->nb - 7u) & 7u))
+            dx_frame(x, (x->nb - 7u) >> 3);
+        x->ok = 1;
+        x->nb = 0;
+        x->ones = 0;
+        return;
+    }
+    x->ones = 0;
+    if (x->ok) {
+        if (x->nb >= DX_MAX * 8u) {
+            x->ok = 0;
+            return;
+        }
+        if (!(x->nb & 7u))
+            x->buf[x->nb >> 3] = 0;
+        x->nb++;
+    }
+}
+
+static void dx_sample(uint8_t lv)
+{
+    unsigned p = s_dxph;
+    Dx_t *x = &s_dx[p];
+    uint8_t bit = (uint8_t)(lv == x->lvl);   /* NRZI: no change = 1 */
+
+    if (++s_dxph > s_os)
+        s_dxph = 0;
+    x->lvl = lv;
+    fx_bit(&s_fx[p], bit);
+    dx_bit(x, bit);
+}
+
+static void dx_word(uint16_t w)
+{
+    uint8_t b[2] = { (uint8_t)w, (uint8_t)(w >> 8) };   /* low byte first on air, its high bit first */
+    for (unsigned i = 0; i < 2u; i++)
+        for (int k = 7; k >= 0; k--)
+            dx_sample((uint8_t)((b[i] >> k) & 1u));
+}
+
+/* A window ends after its 2042 bytes (6.8 s) wherever it is, maybe in a frame; the next one starts at the next sync, and
+ * the chip finds none while a strong signal is on. So a window over 5 s old is restarted early in a quiet moment: no
+ * squelch for 300 ms and no flag pair in the decoder for 1 s (RADIO_Carrier alone missed our transmissions). */
+static uint32_t s_wstart, s_quiet;
+static void win_tick(void)
+{
+    uint32_t now = SYSTEM_Ms();
+
+    if (RADIO_Carrier())
+        s_quiet = now;
+    if (!s_os || now - s_wstart < 5000u || now - s_quiet < 300u || now - s_flagms < 1000u)
+        return;
+    s_wstart = now;
+    s_quiet = now;
+    FSKRX_Start(s_rxmode);               /* rx_patch (REG_5D, REG_72) follows on this tick */
+}
+
+/* feed the app's decoder with the words the chip took since the last tick */
+static void raw_stream(void)
+{
+    static uint16_t lw, ls;
+    const FskRxStat_t *st = FSKRX_Stat();
+    uint16_t w[FSKRX_RAW];
+    unsigned n, d, i;
+
+    if (!st)
+        return;
+    if (st->syncs != ls) {
+        ls = st->syncs;
+        s_wstart = SYSTEM_Ms();
+        dx_reset();                      /* a new window: the samples start over */
+    }
+    d = (uint16_t)(st->words - lw);
+    if (!d)
+        return;
+    lw = st->words;
+    n = FSKRX_Raw(w);
+    if (d > n) {                         /* fell behind: what is left is not contiguous */
+        dx_reset();
+        d = n;
+    }
+    if (s_os && s_dx)
+        for (i = n - d; i < n; i++)
+            dx_word(w[i]);
+}
+
 static AppsResult_t tick(bool full)
 {
     uint8_t rb[READ_MAX];
@@ -841,7 +1278,7 @@ static AppsResult_t tick(bool full)
             s_redraw = true;
         }
     }
-    if (full || s_redraw) {
+    if ((full || s_redraw) && !(s_os && SYSTEM_Ms() - s_flagms < 1500u)) {   /* no redraw (~80 ms) mid-transmission */
         draw();
         s_redraw = false;
     }
@@ -896,10 +1333,13 @@ static AppsResult_t tick(bool full)
         kiss_send(f, n);
         s_redraw = true;
     }
+    win_tick();
+    rx_patch();
+    raw_stream();
     return APPS_STAY;
 }
 
-USER_APP("RNS TNC", enter, key, tick, leave,
+USER_APP_RX("RNS TNC", enter, key, tick, leave,
          "HOST RNS + KISS 224 MTU\n"
          "CABLE 115200 8N1 OR BLE\n"
          "* RX 1200/2200 / 2400\n"

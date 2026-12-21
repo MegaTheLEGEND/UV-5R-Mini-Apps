@@ -1,8 +1,8 @@
 # RNS TNC
 
 A KISS modem app for Open-UV5R-Mini: a PC or phone runs
-[Reticulum](https://reticulum.network) (Sideband, LXMF) and this app moves its
-packets over AFSK on the air. Proposal and feasibility analysis:
+[Reticulum](https://reticulum.network) (Sideband, LXMF) and this app moves
+its packets over AFSK on the air. Proposal and feasibility analysis:
 [issue #16](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/issues/16).
 
 ```
@@ -12,7 +12,7 @@ PC / phone (RNS, Sideband)
       ▼
 UV-5R Mini: RNS TNC app ── CSMA, HDLC flags, NRZI, CRC-16 FCS
       ▼
-BK4819: AFSK 1200/2200 out (tone generator), FSK modem in
+BK4819: AFSK 1200/2200 out (tone generator), FSK modem in (app decoder)
       ▼
 144-148 MHz
 ```
@@ -27,8 +27,8 @@ config option, and each frame leaves in a single serial burst).
 
 ## Radio side
 
-1. Build and install the app with the web builder ("Make an app"), or flash a
-   system build that includes it.
+1. Build and install the app with the web builder ("Make an app"), or from
+   the Apps page with the radio on the cable.
 2. Tune the radio to your packet frequency (the app uses the current VFO).
 3. Open **RNS TNC** from the apps menu. Connect the programming cable, or
    press `4` to switch the host link to **Bluetooth LE** (the setting is kept
@@ -41,6 +41,8 @@ config option, and each frame leaves in a single serial burst).
    while advertising (`PAIR: BLUETOOTH ON` on the status row), then `BLE OK`
    when the host is connected.
 
+### Keys
+
 | Key | Action |
 |---|---|
 | `4` | host link: programming cable ↔ Bluetooth LE (saved in appdata) |
@@ -49,16 +51,44 @@ config option, and each frame leaves in a single serial burst).
 | `0` | reset counters |
 | `EXIT` | close the app (modem stops; BLE is stopped unless BLUETOOTH ON keeps the link) |
 
-The screen title shows the link (`CABLE`, `BLE OK`, `BLE ...` or `NO LINK`),
-the current VFO frequency and RX mode (`144.390  RX 1200/2200`), the state
-(`IDLE` / `CSMA WAIT`) with RSSI, the frame counters (`RX` from the air, `TX`
-transmitted, `IN` KISS frames accepted from the host, `DRP` dropped, `DEN` TX
-denied, `WFAIL` host write failures on cable or BLE), the KISS parameters
-(`TD/P/SL/T`), the BK4819 FSKRX `SYNC`/`BAD` counters, and the Reticulum logo
-at the bottom right. In BLE wait the status row says `PAIR: BLUETOOTH ON`.
-With the cable monitor open, `!app stat` prints the full BK4819 FSKRX counters
-(`syncs done words frames bad order`) and `!app raw` the last 32 FIFO words,
-for bench diagnostics.
+The screen title shows the link (`CABLE`, `BLE OK`, `BLE ...`, `NO BLE`,
+`NO SER`, `NO LINK`) next to `RNS TNC`, the current VFO frequency and RX mode
+(`144.390  RX 1200/2200`), the state (`IDLE` / `CSMA WAIT`) with RSSI, the
+frame counters (`RX` from the air, `TX` transmitted, `IN` KISS frames accepted
+from the host, `DRP` dropped, `DEN` TX denied, `WFAIL` host write failures on
+cable or BLE), the KISS parameters (`TD/P/SL/T`), the BK4819 FSKRX
+`SYNC`/`BAD` counters, the `FX25 FIX` count (bytes mended by the FX.25
+Reed-Solomon decoder), and the Reticulum logo at the bottom right. In BLE wait
+the status row says `PAIR: BLUETOOTH ON`. With the cable monitor open,
+`!app stat` prints the full BK4819 FSKRX counters (`syncs done words frames
+bad order`) and `!app raw` the last 32 FIFO words, for bench diagnostics.
+
+## Receive
+
+The BK4819's own FSK modem misses most Bell 202 frames at its stock settings:
+it never syncs on the AX.25 preamble (it syncs on noise and its bit clock then
+runs at a random phase), and its 250-byte window is short. This app runs the
+chip at **2 samples per bit** (`REG_72 = 24778`) with ~2 kB capture windows
+(`REG_5D` bits 7-5), syncs on the flags as they look at 2x (`0xFFFC`), and
+decodes both sample streams itself (NRZI, HDLC, bit stuffing, FCS); the first
+valid copy goes to the host. For **FX.25** senders an in-app Reed-Solomon
+decoder repairs up to `(n-k)/2` bad bytes per block and feeds the mended frame
+to its own decoder. 1200/2400 (mode 1) stays on the firmware's own decoder.
+Details and measurements:
+[Open-UV5R-Mini#164](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/issues/164).
+
+On an NRFB V0.05 (firmware 1.0.26), with the same 1200/2200 waveform, this
+decoder received 9 of 10 test frames from a strong local FX.25 station (about
+6 of 10 from plain AX.25 senders), against about 2 of 110 with the stock
+FSKRX mode 0. The frames used for that measurement were Bell 202 AX.25 test
+frames; Reticulum frames travel the same HDLC/FCS path (raw, no AX.25 header),
+and the decoder is independent of the transport (cable, BLE or anything that
+receives the KISS stream). The decoder and FX.25 repair came from **TNC BLE
+0.6** by KD8IAY (`@jpontius`) and are folded into RNS TNC.
+
+The app also avoids drawing the screen while a transmission is being decoded
+(a full redraw blocks ~80 ms and the FIFO overflows) and restarts a long
+window only when the channel has been quiet, never mid-frame.
 
 ## Host side (in `host/`)
 
@@ -79,7 +109,8 @@ for bench diagnostics.
   override `_open_serial()` to plug in `usb-serial-for-android`.
 * `ble_bridge.py` — PC bridge for the app's BLE option: connects to the radio's
   Nordic UART Service with `bleak` (`pip install bleak`) and exposes it as a
-  TCP port (`127.0.0.1:5005`). Pair the PC once first (step 4 above), then:
+  TCP port (`127.0.0.1:5005`). Pair the PC once first (see "Radio side"),
+  press `4` until the title shows `BLE`, then:
 
 ```
 python3 ble_bridge.py --scan            # list radios with the NUS service
@@ -88,7 +119,7 @@ python3 ble_bridge.py                   # bridge localhost:5005
 
   In the RNS config use `port = socket://127.0.0.1:5005`; `UV5RInterface`
   opens it with `pyserial.serial_for_url` and the KISS/READY flow is the same.
-  The BLE link carries 20-byte notifications (ATT MTU 23) (ATT MTU 23).
+  The BLE link carries 20-byte notifications (ATT MTU 23).
 * `tnc_probe.py` — bench tool that speaks plain KISS without RNS: sets the TNC
   parameters, transmits an AX.25 UI test frame (the radio appends the FCS, so
   direwolf or another receiver can verify it), and prints everything received.
@@ -103,10 +134,10 @@ python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
 ## Why it is built like this
 
 * **RAM only, no flash wear**: the KISS payload + FCS never exceeds 226 B
-  because the host caps the MTU at 224, so frames live
-  in RAM; the 1-byte appdata setting (RX mode + cable/BLE choice) is the only
-  thing ever saved (on user action). Per-packet flash writes would exhaust a
-  sector in hours-to-days — see the wear analysis in
+  because the host caps the MTU at 224, so frames live in RAM; the 1-byte
+  appdata setting (RX mode + cable/BLE choice) is the only thing ever saved
+  (on user action). Per-packet flash writes would exhaust a sector in
+  hours-to-days — see the wear analysis in
   [UV-5R-Mini-Apps issue #16](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/issues/16).
 * **BLE option without firmware changes**: key `4` switches to the core's
   existing BLE serial service (`bt/bt.h`: `BT_Init`, `BT_Send`,
@@ -121,8 +152,9 @@ python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
 * **One frame in flight**: with flow control the host waits for READY after
   each frame; drops (busy/oversize) also answer READY, so the host can never
   deadlock against the radio.
-* **~400 B of app RAM** (256 B frame buffer + small state), no malloc, all
-  work per tick bounded (KISS drain capped per tick, CSMA deadline-based).
+* **~730 B of app RAM** (the receive decoder buffers live in the core's 16 KB
+  scratch RAM via `SCRATCH_Get`), no malloc, all work per tick bounded (KISS
+  drain capped per tick, CSMA deadline-based).
 * **TX AFSK workaround for NRFB 1.0.26**: the app does not call
   `RADIO_SendAfsk`, because on NRFB (BK4819 `REG_00 = 0x4829`, firmware
   `v1.0.26`) `BK4819_TxMonitor(true)` writes `REG_48 = 0xB8A2` and that kills
@@ -131,145 +163,82 @@ python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
   itself with the same HDLC/NRZI bit stream, preamble/post flags, stuffing and
   pacing as `RADIO_SendAfsk`. Root cause and hardware evidence:
   [Open-UV5R-Mini#150 comment](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/issues/150#issuecomment-7887469467).
+* **Receive decoder in the app**: the chip is used only as a 2x sampler with
+  a long window; NRZI/HDLC/FCS decoding and FX.25 repair are in the app (see
+  "Receive"). The firmware's own decoder stays for 1200/2400.
 
 ## Status and bench plan
 
-An app may only call the names the system links into it (`src/module/modules.def`):
-the serial session comes from `SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_REV)`
-(`app/serial.h`: claim/read/write/release) and transmit control from
-`radio/radio.h` (`RADIO_TxRefusal`, `RADIO_StartTx`, `RADIO_SendAfsk`,
-`RADIO_EndTx`), with the CRC computed locally. Verified so far:
+Verified so far:
 
 * `gcc -std=c11 -Wall -Wextra` clean against the firmware's own headers and
   host stubs (`tests/`, `tests/stubs/`, `src/`), on the current `main` and on
-  `v1.0.22`, the oldest system with the serial feature and `RADIO_TxRefusal`
-  in its `modules.def`.
-* Static RAM about 650 B of the 1536 B an app gets (256 B frame buffer +
-  256 B BLE receive ring + state), no malloc.
-* The app renders with the firmware's own preview harness
-  (`tests/extra_preview.c`, a stand-in LCD): title, `LINK`, frequency and mode
-  (`145.520  RX 1200/2200` in the harness), RSSI, RX/TX/IN/DRP/DEN/WFAIL
-  counters, SYNC/BAD, the KISS parameters, `IDLE`, and the 32x32 Reticulum
-  logo; `*` switches the RX mode 1200/2200 ↔ 1200/2400. That is where the
-  card's picture was taken from. No transmission, no drawing outside the
-  screen (the logo is drawn with valid ST7735S windows).
-* A host↔radio KISS round-trip simulation (`validation/kiss_simtest.py`:
-  escape/FCS/param/flow-control edge cases) and the host interface with a fake
-  serial port (`validation/uv5r_iface_simtest.py`) pass.
-* The host interface loaded by a real RNS 1.6.2 instance, two nodes over a
-  simulated radio that enforces the app's KISS rules (224 B cap, READY flow
-  control): announce, link request/proof, packets up to the negotiated 143 B
-  link MDU and a 1000 B resource transfer all pass, every KISS frame ≤ 211 B;
-  link MTU negotiation signals 224 (`FIXED_MTU`).
-* **BLE app link build** (2026-12-20): built against the firmware headers with
-  the site wasm toolchain and clean under `gcc -std=c11 -Wall -Wextra` on the
-  current tree and on `v1.0.22`; preview harness shows `CABLE`/`BLE ...`,
-  `PAIR: BLUETOOTH ON`, and the updated key hints.
-* **Hardware BLE host link** (2026-12-20, same UV-5R Mini NRFB unit, firmware
-  `v1.0.26-web-9269a36c-cbcbdbe`, no firmware change): paired the PC (Linux
-  BlueZ) once with MENU → BLUETOOTH → BLUETOOTH ON (`CODE nnnnnn` on the main
-  screen); the app in BLE mode showed `BLE OK` when `ble_bridge.py` connected
-  to the Nordic UART Service. Host→radio: `tnc_probe.py --port
-  socket://127.0.0.1:5005` set the four KISS parameters and sent a 24 B AX.25
-  UI frame; the app showed `IN 000001`, `TX 000001`, `WFAIL 00000`, the host
-  received `READY 0x01` (`C0 0F 01 C0`), and a HackRF capture at 144.390 MHz
-  decoded the frame (`CQ > LU9XYZ-1`, info `BLE TEST`, FCS `0x1741`). Radio→host:
-  a 38 B Bell 202 AX.25 frame sent from the HackRF was received by the radio
-  (`RX 000003`) and delivered over BLE as three complete KISS frames to the
-  bridge, with `WFAIL 00000`. After pairing, with BLUETOOTH OFF in the menu
-  the app still started the BLE link and the paired PC reconnected; the title
-  changed `BLE ...` → `BLE OK` → `BLE ...` as the bridge connected/stopped.
-  Full 224 B frames over BLE: host→radio sent a worst-case 224 B payload
-  (escaped KISS frame 451 B, written in 0.06 s); the app accepted it
-  (`IN 2`, `TX 2`, `WFAIL 0`), the host got `READY` after 2.89 s, and a
-  HackRF capture decoded the 226 B air frame (224 B payload + FCS `0x9e54`,
-  burst 1.829 s). Radio→host received the 224 B Reticulum announce packet
-  from `rns_packets.json` on attempt 5/8 (`RX 1`, `WFAIL 0`) and the bridge
-  delivered the exact 224 B KISS frame to the host. Other
-  firmware/hardware revisions and BLE latency for back-to-back frames were
-  not bench-tested.
-* **Hardware serial/KISS path** (UV-5R Mini running the app, `/dev/ttyUSB0`,
-  2026-12-16): the four TNC parameter frames are accepted silently; a 24 B KISS
-  frame gets `READY 0x01` after 0.81 s and a 224 B frame after 1.98 s (on-air
-  time at 1200 baud plus the 300 ms `TXDELAY`); a 225 B frame is dropped with
-  `READY` in 0.11 s and not transmitted. Loaded by real RNS 1.6.2,
-  `UV5RInterface` starts on `/dev/ttyUSB0` with MTU 224, and a 185 B announce
-  is answered by `READY` 1.72 s later (RNS 1.6.2 stamps announces by default,
-  adding a few seconds before the frame is written). The radio uses the current
-  VFO; the successful TX timings show it was an amateur-band frequency. During
-  RF TX the serial line shows ~20 bytes of `0xEE`/`0x66` noise outside any KISS
-  frame; the interface ignores it.
-* **On-air AFSK TX waveform with the NRFB workaround** (2026-12-20, UV-5R Mini
-  NRFB: `kind=02`, `layout=04`, `api=000100D4`, firmware
-  `v1.0.26-web-9269a36c-cbcbdbe`, BK4819 `REG_00 = 0x4829`): a 47 B AX.25 UI
-  frame (FCS `0x98C8`) was sent over the radio and captured with a HackRF One
-  (144.390 MHz, 2 MS/s). FM demodulation + Bell 202 AFSK decoding recovered
-  the complete 49 B frame (payload + FCS) with a valid FCS. Not tested on NRF
-  or other firmware/hardware revisions. Before the workaround, the same app
-  and same firmware emitted an unmodulated carrier because `RADIO_SendAfsk`
-  called `BK4819_TxMonitor(true)` (see issue #150 comment above).
-* **Reticulum packet reliability check** (2026-12-20, same UV-5R Mini NRFB
-  unit, firmware `v1.0.26-web-9269a36c-cbcbdbe`): real Reticulum 1.6.2 packet
-  bytes were generated for 4 sizes (115, 147, 211 and 224 B; data/announce
-  headers). **TX: 8/8** packets sent from the radio over KISS were captured by
-  HackRF and decoded AFSK bit-exact with valid FCS (two passes over all four
-  sizes). **RX: intermittent.** Bell 202 from the HackRF decoded occasionally
-  into exact KISS payloads at the host, but single-attempt success was low:
-  115 B delivered 2/10 attempts, 147 B 0/10, 211/224 B 0/5; a packet-level
-  round-trip (radio TX -> HackRF decode -> HackRF TX -> radio RX -> KISS) took
-  6 attempts for the 115 B packet and 13 for the 147 B packet, both exact
-  after retries. The modem's `syncs`/`done` counters show it often misses sync
-  or ends with bad FCS (`!app stat`), matching the firmware's experimental
-  `FSKRX` status. Note: the BK4819 FSK receiver window is 250 B after sync, so
-  a 211/224 B frame with the default `TXDELAY = 300 ms` (45 preamble flags)
-  exceeds it (211/224 B frames fail with 45 flags; a 224 B frame fits with
-  8 flags and decoded once).
-* **End to end in the firmware's own emulator** (`validation/rns_tnc_emu.mjs`):
-  the app is built with the Apps page's wasm toolchain, installed on a
-  simulated external flash, opened with a key, and driven over the wired link
-  with exact bytes — so the whole shipped app runs, not a host stand-in. Checks:
-  KISS parameters reach the screen; a data frame goes on the air and the tone
-  pairs the transmitter is keyed with are read back and compared **bit for
-  bit** with payload + FCS + `TXDELAY` preamble flags, and the log is checked
-  for no `REG_48 = 0xB8A2` (NRFB workaround) write; the host gets
-  `READY 0x01`; a frame injected at the BK4819's modem comes out of the KISS
-  port as the payload with the FCS stripped; one frame in flight, the 224/225 B
-  MTU edge, `EXIT`, a frequency outside the amateur bands (denied with the
-  reason on the screen and READY, so the host never stalls) and a CHIRP hello
-  taking the cable mid-session all behave as described above. The harness needs
-  two things from `emu/boot_chain.py`: a `SYSTEM_Raw` clock (without it the
-  AFSK pacing loop never ends) and the `#tone` line, so it skips itself on an
-  emulator without them.
+  `v1.0.22`.
+* Built with the Apps page's wasm toolchain (site build of the app, shelf
+  slot), static RAM well inside the 1536 B an app gets, no malloc.
+* Host↔radio KISS round-trip simulation (`validation/kiss_simtest.py`) and
+  the host interface with a fake serial port
+  (`validation/uv5r_iface_simtest.py`) pass; the host interface loaded by real
+  RNS 1.6.2 with two simulated nodes (224 B MTU negotiation, link, resource
+  transfer) passes.
+* **Hardware serial/KISS path** (UV-5R Mini NRFB, `/dev/ttyUSB0`): the four TNC
+  parameter frames are accepted silently; a 24 B KISS frame gets `READY 0x01`
+  after 0.81 s and a 224 B frame after 1.98 s; a 225 B frame is dropped with
+  `READY` and not transmitted. Loaded by real RNS 1.6.2, `UV5RInterface`
+  starts with MTU 224, and a 185 B announce is answered by `READY` 1.72 s
+  later.
+* **On-air AFSK TX** (UV-5R Mini NRFB: `kind=02`, `layout=04`, `api=000100D4`,
+  firmware `v1.0.26-web-9269a36c-cbcbdbe`, BK4819 `REG_00 = 0x4829`): real
+  Reticulum 1.6.2 packets (115/147/211/224 B) sent over KISS were captured
+  with a HackRF and decoded AFSK bit-exact with valid FCS (**8/8**); a 47 B
+  AX.25 UI frame was also decoded from the air with the NRFB workaround.
+* **Hardware BLE serial link** (same NRFB unit, firmware 1.0.26): paired the
+  PC once with BLUETOOTH ON; the app in BLE mode showed `BLE OK` when
+  `ble_bridge.py` connected. Host→radio: `tnc_probe.py --port
+  socket://127.0.0.1:5005` set the parameters and sent a 24 B frame; the
+  app showed `IN 1`, `TX 1`, `WFAIL 0`, the host got `READY`, and a HackRF
+  capture decoded the frame (`CQ > LU9XYZ-1`, info `BLE TEST`, FCS `0x1741`).
+  Radio→host: a 38 B Bell 202 frame from the HackRF was delivered over BLE as
+  complete KISS frames. Full 224 B frames over BLE: host→radio sent a
+  worst-case 224 B payload (escaped 451 B) and a HackRF capture decoded the
+  226 B air frame (payload + FCS); radio→host delivered an exact 224 B
+  Reticulum announce frame.
+* **App-side 1200/2200 receive decoder** (KD8IAY bench on an NRFB V0.05,
+  firmware 1.0.26): the 2x-sampling decoder with FX.25 repair received 9 of 10
+  test frames from a strong local FX.25 station (8/10 over cable, about 6/10
+  from plain AX.25 senders), against about 2/110 with the stock FSKRX mode 0.
+  Details: [Open-UV5R-Mini#164](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/issues/164).
+* **Hardware RX with the RNS TNC 0.5 decoder** (UV-5R Mini NRFB, firmware
+  `v1.0.26-web-9269a36c-cbcbdbe`, app build 7408 B CRC `0BAA2A90`): real
+  Reticulum 1.6.2 frames (`rns_packets.json`) transmitted by a HackRF as Bell
+  202 (1200/2200, 2 MS/s, 144.390 MHz) were decoded by the app and delivered
+  over the cable as exact KISS payloads: `data-8B` (115 B, 45-flag preamble),
+  `data-40B` (147 B, 45 flags), `data-104B` (211 B, 45 flags) and
+  `announce-205B-MTU224` (224 B, both 45-flag and 8-flag preambles). The app
+  needed 1-3 transmissions per frame at 20 dB TX gain on this bench; the
+  previous firmware FSKRX decoded 0/10 of the 147 B 45-flag frames and could
+  not fit 224 B with 45 flags in its 250-byte window. `1200/2400` stays on the
+  firmware decoder and was not re-tested.
+* **End to end in the firmware's own emulator**: the app's KISS/TX/MTU/CHIRP
+  checks and the receive path (a frame injected at the BK4819's modem reaches
+  the host) pass in the emulator (`validation/rns_tnc_emu.mjs`, updated for
+  the `CABLE` link title).
 
-**Not hardware-tested yet:** the KISS serial path, TX start, the on-air AFSK
-waveform and a first hardware AFSK RX check are verified on UV-5R Mini NRFB
-with firmware `v1.0.26-web-9269a36c-cbcbdbe` (HackRF decode of full TX frames
-with valid FCS; HackRF-to-radio Bell 202 RX decoded exact KISS frames but
-intermittently), but a full link still needs a second station / more RX
-reliability work. Bench sequence:
-
-1. TX check with a second receiver / direwolf (tones, FCS, preamble length) —
-   a HackRF capture already decoded a 47 B frame (payload + FCS) from the
-   air with the NRFB workaround; a second receiver is still useful for the
-   full-size frame and the cable/PTT interlock edge.
-2. RX check: Bell 202 from a reference TNC vs the BK4819 modem modes — the
-   app's mode 0 is Bell 202 1200/2200 (`REG_58 = 0x3FC3`, TA1JS's values) and
-   decoded 1200/2200 from the HackRF, while mode 1 is FFSK 1200/2400;
-   reliability is still low/intermittent (the firmware marks `FSKRX`
-   experimental), so more bench work is needed before relying on RX.
-3. Full Reticulum link over RF between two nodes on the same amateur frequency
-   (the app does not retune: it uses the current VFO, shown on the screen).
-4. Max-size frame waveform (~2 s on air) and the cable: the app keys the radio
-   itself (`RADIO_StartTx` runs the radio's own checks — band, TX lock,
-   calibration, AM/USB, air band) and waits 40 ms of cable quiet before each
-   frame; a CHIRP hello ends the serial session at once and programming takes
-   over. The core's own cable interlock (`APP_TxRefusal` → `SERIALGUARD`) is
-   internal to `app.c` and not part of what a module may call, so bench-verify
-   that the two agree on a real radio: programming must always win, and a KISS
-   session must keep transmitting.
+**Not hardware-tested yet:** NRF (non-B) radios, firmware versions other than
+1.0.26, and a full Reticulum link between two RF nodes on the same amateur
+frequency. The app does not retune: it uses the current VFO, shown on the
+screen. TX is gated by the radio's own checks (`RADIO_TxRefusal`/
+`RADIO_StartTx` — band, TX lock, calibration, AM/USB, air band) and waits
+40 ms of cable quiet before each frame; a CHIRP hello ends the serial session
+at once and programming takes over.
 
 ## Notes for the maintainer
 
+* The app-side 1200/2200 receive decoder (2x sampling, long windows, both
+  sample streams) and the FX.25 Reed-Solomon repair come from **TNC BLE 0.6**
+  by KD8IAY (`@jpontius`), folded into RNS TNC so there is one app. The APRS
+  BLE GATT link from that fork is **not** part of RNS TNC; APRS stays a
+  separate app.
 * The 32x32 screen logo is a one-bit rendition of the Reticulum logo from
   `markqvist/Reticulum` (`docs/source/graphics/rns_logo_256.webp`), Copyright
   (c) 2016-2026 Mark Qvist, under the Reticulum License; attribution is also
@@ -277,8 +246,9 @@ reliability work. Bench sequence:
 * No `manifest.json` `id`: the app was never part of the firmware, so the page
   gives it one from 30 up.
 * `system: 1.0.22` is the oldest system with the serial feature table
-  (`SYS_FEATURE_SERIAL`) and `RADIO_TxRefusal` in `modules.def`; the app
-  compiles against those headers, and not against 1.0.20's.
+  (`SYS_FEATURE_SERIAL`), `RADIO_TxRefusal` and the FSKRX/scratch APIs the
+  receive decoder uses in `modules.def`; the source compiles against those
+  headers, and was bench-tested on firmware 1.0.26.
 * BLE is an in-app option (key 4), not a second app: it uses the public
   `bt/bt.h` functions already in `modules.def` since 1.0.22, so no firmware
   change is needed. Pairing is deliberately left to the firmware's own
@@ -286,6 +256,7 @@ reliability work. Bench sequence:
   closed by the core's passkey display (`bt_pair_tick` only exempts built-in
   BT SERIAL/BT CHIRP), so the app asks the user to pair once in the menu and
   reconnects encrypted afterwards.
-* If the core's cable interlock turns out to block an app's own TX on a real
-  radio (it does not in the emulator: the session claims the cable and the app
-  keys the radio), the BLE option sidesteps it entirely.
+* FX.25 layout follows direwolf (`FX25TX`); the Reed-Solomon decoder is a
+  compact implementation of the standard decode algorithm (Karn), GF(256)
+  0x11d, fcr 1, prim 1.
+* Licence: the repository's [LICENSE.md](../LICENSE.md) applies.
