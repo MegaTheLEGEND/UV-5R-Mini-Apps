@@ -5,6 +5,7 @@
  * Uses selected VFO frequency. Normal firmware TX offset/channel
  * rules still apply; set SHIFT OFF for simplex RX=TX.
  * Transmit only on frequencies where permitted and identify as required.
+ * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
  */
 #include "app/userapp.h"
 #define APP_VERSION "1.6"
