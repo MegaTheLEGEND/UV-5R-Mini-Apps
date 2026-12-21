@@ -22,8 +22,9 @@
   # Serial port of the programming cable. Windows: COMx.
   port = /dev/ttyUSB0
   speed = 115200
-  # Bluetooth LE instead of the cable: switch RNS TNC to BLE with key 4,
-  # pair the PC once, run `python3 ble_bridge.py`, then use:
+  # Bluetooth LE instead of the cable: press 4 until RNS TNC shows BLE
+  # (4 swaps CABLE and BLE), pair the PC once, run
+  # `python3 ble_bridge.py`, then use:
   #   port = socket://127.0.0.1:5005
 
   # CSMA and signalling, sent to the radio as KISS commands at connect time.
