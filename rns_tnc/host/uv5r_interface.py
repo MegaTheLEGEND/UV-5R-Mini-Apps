@@ -1,8 +1,9 @@
 # UV5RInterface.py — Reticulum custom interface for the Open-UV5R-Mini "RNS TNC" app.
 #
-# STATUS: bench-tested on a real UV-5R Mini running the app for the serial/KISS
-# TX path and an RNS 1.6.2 announce; RF reception and a two-node link are not
-# tested yet (see rns_tnc/README.md).
+# STATUS: bench-tested on a real UV-5R Mini running the app (serial and BLE
+# KISS paths, TX and an RNS 1.6.2 announce); the app's 1200/2200 receive
+# decoder (2x sampling, FX.25 repair) came from TNC BLE 0.6 by KD8IAY (see
+# rns_tnc/README.md); a two-node RF Reticulum link is still untested.
 #
 # How RNS loads it (verified against RNS master, RNS/Reticulum.py:1399-1424):
 #   An interface whose "type" is not one of the built-ins is loaded from the
@@ -22,7 +23,8 @@
 #          interface_enabled = True
 #          port = /dev/ttyUSB0
 #          speed = 115200
-#      Cable uses the serial device; the app's BLE option uses ble_bridge.py:
+#      Cable uses the serial device; the app's BLE serial link (press 4 to
+#      swap cable/BLE) uses ble_bridge.py:
 #        port = socket://127.0.0.1:5005
 #   3. Programmatic instantiation also works (Transport.add_interface,
 #      RNS/Transport.py:714):

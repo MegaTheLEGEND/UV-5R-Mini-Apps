@@ -12,7 +12,7 @@
 #   python3 tnc_probe.py --port /dev/ttyUSB0 --listen-only
 #   python3 tnc_probe.py --port /dev/ttyUSB0 --call N0CALL-1 --repeat 5
 #   python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
-#     (BLE link: run ble_bridge.py and switch the app to BLE with key 4)
+#     (BLE link: run ble_bridge.py and press 4 until the app shows BLE)
 #
 # STATUS: untested draft (v0.1), part of the RNS TNC proposal (issue #16).
 
