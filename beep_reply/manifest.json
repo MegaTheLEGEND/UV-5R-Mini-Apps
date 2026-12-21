@@ -1,0 +1,9 @@
+{
+  "name": "BEEP_REPLY",
+  "title": "BEEP REPLY",
+  "version": "1.6",
+  "category": "Tools",
+  "description": "Responds with a tone after a TX.",
+  "source": "BEEP_REPLY.c",
+  "picture": "beep.png",
+}
