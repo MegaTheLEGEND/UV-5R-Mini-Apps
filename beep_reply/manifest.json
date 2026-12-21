@@ -1,9 +1,11 @@
 {
-  "name": "BEEP_REPLY",
+  "name": "BEEP REPLY",
   "title": "BEEP REPLY",
   "version": "1.6",
+  "author": "@rpersion",
   "category": "Tools",
   "description": "Responds with a tone after a TX.",
-  "source": "BEEP_REPLY.c",
-  "picture": "beep.png",
+  "source": "beep_reply.c",
+  "picture": "beep_reply.png",
+  "warning": "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
 }
