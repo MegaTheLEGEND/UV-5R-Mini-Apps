@@ -30,6 +30,11 @@
  *
  * Timed beacons and acknowledgements wait until nobody else is on the channel (RADIO_Carrier).
  *
+ *   GPS       while the app is open or running as the MODULATION=APRS mode it also advertises the firmware's BLE serial
+ *             link (Nordic UART Service). A paired phone connects, writes "$GPS,<lat>,<lon>\n" (signed decimal
+ *             degrees) or an NMEA $GPRMC/$GPGGA line with a fix, and disconnects. The fix is kept in RAM (1/100
+ *             minute) and used for beacons and distances; LAT/LON in the settings stay the static flash default.
+ *
  * Keys on the list: UP/DOWN pick, MENU the station's details, 1 beacon, 2 messages, 0 the other receive mode, * settings,
  * EXIT back. */
 #include "app/userapp.h"
@@ -38,6 +43,7 @@
 #include "app/appdata.h"
 #include "app/keys.h"
 #include "app/monitor.h"
+#include "bt/bt.h"
 #include "driver/bk4819.h"
 #include "driver/st7735s.h"
 #include "radio/aprs.h"
@@ -121,6 +127,25 @@ static bool     s_m_new = true;          /* changed since it was sent */
 static char     s_ack_to[10], s_ack_seq[6];
 static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0 = none waits */
 
+/* BLE GPS position updates: the phone writes a line to the BLE serial link (BT_Init handler below); the fix is kept
+ * in RAM only, the LAT/LON setting stays the static default in flash. */
+#define GPS_RING 64u
+static uint8_t  s_gps_ring[GPS_RING];
+static uint8_t  s_gps_h, s_gps_t;        /* written by the BLE callback, read in the tick */
+static bool     s_gps_ovf;               /* ring overflow: drop the partial line */
+static bool     s_gps_line;              /* a line is being parsed */
+static uint8_t  s_gps_type;              /* 1 $GPS, 2 $GPRMC, 3 $GPGGA */
+static uint8_t  s_gps_field, s_gps_fln;
+static char     s_gps_fl[13];            /* current field */
+static int32_t  s_gps_flat, s_gps_flon;  /* parsed absolute values, 1/100 minute */
+static uint8_t  s_gps_ns, s_gps_ew, s_gps_stat, s_gps_fq;
+static bool     s_gps_haslat, s_gps_haslon;
+static bool     s_gps_skip;              /* after '*' checksum: ignore until newline */
+static uint32_t s_gps_rx_ms;             /* gAppsUptimeMs of the last received byte */
+static bool     s_gps_ok;                /* a BLE fix is in RAM */
+static int32_t  s_gps_lat, s_gps_lon;    /* 1/100 minute */
+static uint32_t s_gps_ms;                /* gAppsUptimeMs of the last fix */
+
 static uint8_t region_of_freq(void)       /* R_AUTO, a REGIONS index, or 0xFF custom */
 {
 	if (!s_freq)
@@ -160,13 +185,296 @@ static bool miles(void)
 
 static uint32_t every_ms(void) { return (uint32_t)s_c.every * 600000u; }
 
-static bool have_pos(void) { return s_c.lat || s_c.lon; }
+static bool have_pos(void) { return s_gps_ok || s_c.lat || s_c.lon; }
+
+static int32_t my_lat(void) { return s_gps_ok ? s_gps_lat : s_c.lat; }
+static int32_t my_lon(void) { return s_gps_ok ? s_gps_lon : s_c.lon; }
 
 static bool same(const char *a, const char *b)
 {
 	while (*a && *a == *b)
 		a++, b++;
 	return *a == *b;
+}
+
+static void say(const char *t);
+
+/* ------------------------------------------------------- BLE GPS $GPS / $GPRMC / $GPGGA parser */
+/* Decimal degrees (signed) -> 1/100 minute (1 degree = 6000 units), no float. */
+static bool gps_parse_dec(const char *s, int32_t max, int32_t *out)
+{
+	bool neg = false;
+	uint32_t whole = 0, frac = 0, scale = 1;
+	unsigned nw = 0, nf = 0;
+
+	if (*s == '+' || *s == '-') {
+		neg = *s == '-';
+		s++;
+	}
+	if (!*s)
+		return false;
+	while (*s >= '0' && *s <= '9') {
+		if (nw >= 3u)
+			return false;
+		whole = whole * 10u + (uint32_t)(*s - '0');
+		nw++;
+		s++;
+	}
+	if (*s == '.') {
+		s++;
+		while (*s >= '0' && *s <= '9') {
+			if (nf < 5u) {
+				frac = frac * 10u + (uint32_t)(*s - '0');
+				scale *= 10u;
+				nf++;
+			}
+			s++;
+		}
+		if (!nf)
+			return false;
+	}
+	if (*s || (!nw && !nf))
+		return false;
+	{
+		uint32_t u = whole * 6000u + (nf ? (frac * 6000u + scale / 2u) / scale : 0u);
+
+		if (u > (uint32_t)max)
+			return false;
+		*out = neg ? -(int32_t)u : (int32_t)u;
+	}
+	return true;
+}
+
+/* NMEA ddmm.mmmm / dddmm.mmmm (no hemisphere) -> 1/100 minute; minutes must be < 60. */
+static bool gps_parse_ddmm(const char *s, unsigned deg_digits, int32_t max, int32_t *out)
+{
+	uint32_t whole = 0;
+	unsigned nd = 0, hund = 0;
+
+	while (*s >= '0' && *s <= '9') {
+		if (nd >= deg_digits + 2u)
+			return false;
+		whole = whole * 10u + (uint32_t)(*s - '0');
+		nd++;
+		s++;
+	}
+	if (nd != deg_digits + 2u)
+		return false;
+	{
+		uint32_t deg = whole / 100u, min = whole % 100u;
+
+		if (min >= 60u)
+			return false;
+		if (*s == '.') {
+			unsigned d[3] = { 0, 0, 0 }, n = 0;
+
+			s++;
+			while (*s >= '0' && *s <= '9') {
+				if (n < 3u)
+					d[n] = (unsigned)(*s - '0');
+				n++;
+				s++;
+			}
+			if (!n)
+				return false;
+			hund = d[0] * 10u + (n >= 2u ? d[1] : 0u);
+			if (n >= 3u && d[2] >= 5u)
+				hund++;
+		}
+		if (*s)
+			return false;
+		if (hund >= 100u) {
+			hund = 0;
+			if (++min >= 60u) {
+				min = 0;
+				if (++deg > 180u)
+					return false;
+			}
+		}
+		{
+			uint32_t u = deg * 6000u + min * 100u + hund;
+
+			if (u > (uint32_t)max)
+				return false;
+			*out = (int32_t)u;
+		}
+	}
+	return true;
+}
+
+static void gps_field_end(void)
+{
+	s_gps_fl[s_gps_fln] = 0;
+	if (s_gps_field == 0) {
+		if (same(s_gps_fl, "$GPS"))
+			s_gps_type = 1;
+		else if (same(s_gps_fl, "$GPRMC"))
+			s_gps_type = 2;
+		else if (same(s_gps_fl, "$GPGGA"))
+			s_gps_type = 3;
+		else
+			s_gps_type = 0;
+	} else if (s_gps_type == 1u) {
+		if (s_gps_field == 1)
+			s_gps_haslat = gps_parse_dec(s_gps_fl, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 2)
+			s_gps_haslon = gps_parse_dec(s_gps_fl, APRS_LON_MAX, &s_gps_flon);
+	} else if (s_gps_type == 2u) {
+		if (s_gps_field == 2)
+			s_gps_stat = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 3)
+			s_gps_haslat = gps_parse_ddmm(s_gps_fl, 2u, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 4)
+			s_gps_ns = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 5)
+			s_gps_haslon = gps_parse_ddmm(s_gps_fl, 3u, APRS_LON_MAX, &s_gps_flon);
+		else if (s_gps_field == 6)
+			s_gps_ew = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+	} else if (s_gps_type == 3u) {
+		if (s_gps_field == 2)
+			s_gps_haslat = gps_parse_ddmm(s_gps_fl, 2u, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 3)
+			s_gps_ns = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 4)
+			s_gps_haslon = gps_parse_ddmm(s_gps_fl, 3u, APRS_LON_MAX, &s_gps_flon);
+		else if (s_gps_field == 5)
+			s_gps_ew = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 6)
+			s_gps_fq = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+	}
+}
+
+static void gps_line_end(void)
+{
+	bool ok = false;
+	int32_t lat = 0, lon = 0;
+
+	if (s_gps_type == 1u) {
+		if (s_gps_haslat && s_gps_haslon) {
+			lat = s_gps_flat;
+			lon = s_gps_flon;
+			ok = true;
+		}
+	} else if (s_gps_type == 2u || s_gps_type == 3u) {
+		bool fix = s_gps_type == 2u ? s_gps_stat == 'A' : s_gps_fq >= '1' && s_gps_fq <= '8';
+
+		if (fix && s_gps_haslat && s_gps_haslon
+		    && (s_gps_ns == 'N' || s_gps_ns == 'S') && (s_gps_ew == 'E' || s_gps_ew == 'W')) {
+			lat = s_gps_ns == 'S' ? -s_gps_flat : s_gps_flat;
+			lon = s_gps_ew == 'W' ? -s_gps_flon : s_gps_flon;
+			ok = true;
+		}
+	}
+	if (ok) {
+		s_gps_lat = lat;
+		s_gps_lon = lon;
+		s_gps_ms = gAppsUptimeMs;
+		s_gps_ok = true;
+		if (s_vmode)
+			say("GPS UPDATED");      /* on the main screen: the mode has no list to show the age */
+		else
+			s_redraw = true;
+	}
+	s_gps_line = false;
+	s_gps_skip = false;
+}
+
+static void gps_byte(uint8_t c)
+{
+	if (c == '$') {                      /* a new sentence: resynchronise */
+		s_gps_line = true;
+		s_gps_type = 0;
+		s_gps_field = 0;
+		s_gps_fl[0] = '$';
+		s_gps_fln = 1;
+		s_gps_haslat = s_gps_haslon = false;
+		s_gps_ns = s_gps_ew = s_gps_stat = s_gps_fq = 0;
+		s_gps_flat = s_gps_flon = 0;
+		s_gps_skip = false;
+		return;
+	}
+	if (!s_gps_line)
+		return;
+	if (c == '\r')
+		return;
+	if (c == '\n') {
+		if (!s_gps_skip && s_gps_fln)
+			gps_field_end();
+		gps_line_end();
+		return;
+	}
+	if (c == '*') {
+		if (!s_gps_skip && s_gps_fln)
+			gps_field_end();
+		s_gps_skip = true;
+		return;
+	}
+	if (s_gps_skip)
+		return;
+	if (c == ',') {
+		gps_field_end();
+		s_gps_field++;
+		s_gps_fln = 0;
+		return;
+	}
+	if (s_gps_fln < sizeof s_gps_fl - 1u)
+		s_gps_fl[s_gps_fln++] = (char)c;
+}
+
+static void gps_rx_cb(const uint8_t *d, uint16_t n)
+{
+	for (uint16_t i = 0; i < n; i++) {
+		uint8_t h = (uint8_t)((s_gps_h + 1u) & (GPS_RING - 1u));
+
+		if (h == s_gps_t) {
+			s_gps_ovf = true;
+			continue;
+		}
+		s_gps_ring[s_gps_h] = d[i];
+		s_gps_h = h;
+	}
+	s_gps_rx_ms = gAppsUptimeMs;
+}
+
+static void gps_clear(void)
+{
+	s_gps_h = s_gps_t = 0;
+	s_gps_ovf = false;
+	s_gps_line = false;
+	s_gps_type = s_gps_field = s_gps_fln = 0;
+	s_gps_fl[0] = 0;
+	s_gps_haslat = s_gps_haslon = false;
+	s_gps_ns = s_gps_ew = s_gps_stat = s_gps_fq = 0;
+	s_gps_flat = s_gps_flon = 0;
+	s_gps_skip = false;
+}
+
+static void gps_poll(void)
+{
+	if (!BT_IsAvailable())
+		return;
+	BT_Init(gps_rx_cb);                  /* also re-takes the handler from the core monitor */
+	if (s_gps_ovf)
+		gps_clear();
+	while (s_gps_t != s_gps_h) {
+		uint8_t c = s_gps_ring[s_gps_t];
+
+		s_gps_t = (uint8_t)((s_gps_t + 1u) & (GPS_RING - 1u));
+		gps_byte(c);
+	}
+	/* A "$GPS,lat,lon" without the trailing newline (an intent client): commit once the line has gone idle. */
+	if (s_gps_line && s_gps_type == 1u && s_gps_field >= 2u && s_gps_fln
+	    && gAppsUptimeMs - s_gps_rx_ms >= 200u) {
+		gps_field_end();
+		gps_line_end();
+	}
+}
+
+static void gps_stop(void)
+{
+	if (BT_IsAvailable())
+		BT_Init(0);
+	gps_clear();
 }
 
 static unsigned unread(void)
@@ -276,7 +584,7 @@ static void draw_list(void)
 			for (unsigned k = 0; k < 5u && e->h.kind[k]; k++)
 				b[10u + k] = e->h.kind[k];
 			if (e->h.has_pos && have_pos()) {
-				o = dist_text(v, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), 0));
+				o = dist_text(v, APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), 0));
 				put(o, miles() ? "MI" : "KM");
 			} else
 				age_text(v, gAppsUptimeMs - e->t);
@@ -295,7 +603,11 @@ static void draw_list(void)
 		put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
 		bottom(b);
 	} else {
-		APRS_CallText(b, &s_c);
+		o = APRS_CallText(b, &s_c);
+		if (s_gps_ok) {
+			o = put(o, " GPS ");
+			age_text(o, gAppsUptimeMs - s_gps_ms);
+		}
 		bottom(b);
 	}
 }
@@ -334,7 +646,7 @@ static void draw_detail(void)
 		line(ROW_Y(2), b, COLOR_TEXT);
 		if (have_pos()) {
 			uint16_t brg;
-			uint32_t d = APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), &brg);
+			uint32_t d = APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), &brg);
 			o = dist_text(b, d);
 			o = put(o, miles() ? " MI  BRG " : " KM  BRG ");
 			APPS_PutInt(o, brg);
@@ -668,8 +980,14 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 static void send_beacon(void)
 {
 	uint8_t f[128];
-	unsigned n = APRS_BuildBeacon(&s_c, f, sizeof f);
+	AprsConf_t c = s_c;
+	unsigned n;
 
+	if (s_gps_ok) {
+		c.lat = s_gps_lat;
+		c.lon = s_gps_lon;
+	}
+	n = APRS_BuildBeacon(&c, f, sizeof f);
 	s_beacon_ms = every_ms();
 	if (!n)
 		say("NO CALL SIGN SET");
@@ -811,7 +1129,7 @@ static void pop(const Heard_t *e)
 	*o = 0;
 	if (e->h.has_pos && have_pos()) {
 		uint16_t brg;
-		o = dist_text(o, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), &brg));
+		o = dist_text(o, APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), &brg));
 		o = put(o, miles() ? "MI " : "KM ");
 		put(o, &DIR[(unsigned)((brg + 22u) / 45u) % 8u * 3u]);
 	} else
@@ -915,6 +1233,7 @@ static void vm_end(void)
 {
 	if (!s_vmode)
 		return;
+	gps_stop();
 	FSKRX_Stop();
 	RADIO_Apply();
 	s_vmode = false;
@@ -929,6 +1248,7 @@ static void vm_tick(bool run)
 		vm_end();
 		return;
 	}
+	gps_poll();
 	if ((n = FSKRX_Poll(&f)) != 0)
 		heard(f, n);
 	timers(true);
@@ -952,6 +1272,7 @@ static void vm_start(void)
 {
 	vm_regs();
 	start(false);
+	gps_clear();
 	s_vmode = true;
 }
 
@@ -1291,6 +1612,7 @@ static void enter(void)
 	gVfo.ptt_id = 0;
 	RADIO_Apply();
 	start(true);
+	gps_clear();
 #if DEBUGGING
 	gMonApp = mon;
 #endif
@@ -1310,6 +1632,7 @@ static void leave(void)
 			vm_end();
 		return;
 	}
+	gps_stop();
 	FSKRX_Stop();
 #if DEBUGGING
 	gMonApp = 0;
@@ -1431,8 +1754,10 @@ static AppsResult_t key(KEY_Code_t k)
 static AppsResult_t tick(bool full)
 {
 	const uint8_t *f;
-	unsigned n = FSKRX_Poll(&f);
+	unsigned n;
 
+	gps_poll();
+	n = FSKRX_Poll(&f);
 	if (n)
 		heard(f, n);
 #if DEBUGGING
