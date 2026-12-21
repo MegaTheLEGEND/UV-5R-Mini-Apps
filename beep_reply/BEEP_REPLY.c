@@ -7,6 +7,7 @@
  * Transmit only on frequencies where permitted and identify as required.
  * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
  */
+
 #include "app/userapp.h"
 #define APP_VERSION "1.6"
 #define DELAY_MIN 100u
