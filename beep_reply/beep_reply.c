@@ -10,6 +10,7 @@
 
 #include "app/userapp.h"
 #define APP_VERSION "1.6"
+#define APP_WARN "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
 #define DELAY_MIN 100u
 #define DELAY_MAX 5000u
 #define DELAY_STEP 100u
