@@ -32,7 +32,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
-| [APRS](aprs) | positions, stations heard and messages | Digital |
+| [APRS](aprs) | positions, stations heard and messages; BLE GPS position updates (paired phone) | Digital |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
 | [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
