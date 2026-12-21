@@ -72,6 +72,7 @@
 #include "app/scratch.h"
 
 #define APP_VERSION "0.6"
+#define APP_WARN    "Experimental. Tested on one NRFB radio. It transmits on the current channel when the phone app sends."
 
 #define AFSK_MARK_HZ  1200u                   /* Bell 202: mark 1200 Hz, space 2200 Hz */
 #define AFSK_SPACE_HZ 2200u
