@@ -23,7 +23,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
-| [NIGHT VISION](nightvision) | a green-display effect; does not change the backlight or provide optical night vision | Tools |
+| [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [PAGER](pager-decoder) | **Experimental: run on a radio, no real page heard yet.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 pages; POCSAG can use the chip's own modem without the wire, FLEX needs the receive-audio wire | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
 | [RNS TNC](rns_tnc) | **Experimental; serial/TX bench-tested, RF link untested.** A KISS TNC for Reticulum: the programming cable in, AFSK out, MTU 224, no AX.25 header | Digital |
