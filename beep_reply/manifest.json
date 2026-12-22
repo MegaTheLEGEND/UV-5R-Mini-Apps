@@ -1,7 +1,7 @@
 {
   "name": "BEEP REPLY",
   "title": "BEEP REPLY",
-  "version": "1.6",
+  "version": "1.7",
   "author": "@rpersion",
   "category": "Tools",
   "description": "Responds with a tone after a TX.",
