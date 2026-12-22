@@ -4,7 +4,7 @@
   "version": "2.0",
   "author": "@runestone74",
   "category": "Bluetooth",
-  "description": "Bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ). Heard AX.25 frames are forwarded as KISS with a 2 KB store-and-forward cache (AGE/END) and optional TEL battery/RSSI telemetry; incoming KISS frames transmit through the radio's own TX checks. Also runs in background via MODULATION = APRS KISS with standalone station list, messages, quick replies, auto-ACK, and frequency presets.",
+  "description": "Bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, Radio Messenger, RadioMail, Garmin Connect IQ). Heard AX.25 frames are forwarded as KISS with a 2 KB store-and-forward cache (AGE/END) and optional TEL battery/RSSI telemetry; incoming KISS frames transmit through the radio's own TX checks. Also runs in background via MODULATION = APRS KISS with standalone station list, messages, quick replies, auto-ACK, and frequency presets.",
   "system": "1.0.26",
   "sources": [
     "aprs_kiss.c",

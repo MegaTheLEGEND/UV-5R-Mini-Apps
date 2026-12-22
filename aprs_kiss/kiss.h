@@ -39,7 +39,7 @@
  * C0 06 'A' 'G' 'E' <age in seconds, 16 bits big endian, capped at 65535> C0. The age is how long ago
  * the following data frame was heard. When the cache is empty (at once, if nothing was cached) the
  * client gets one C0 06 'E' 'N' 'D' C0 per subscription. Live frames heard while it stays connected
- * come after that without an AGE frame. Clients that never ask (aprs.fi, APRSdroid) never see either. */
+ * come after that without an AGE frame. Clients that never ask (aprs.fi, Radio Messenger, RadioMail) never see either. */
 #define KISS_AGE_LEN 5u
 
 /* Telemetry (1.92), opt-in the same way: a client that writes SetHardware "TEL" gets one frame at once and then one
@@ -47,7 +47,7 @@
  *   C0 06 'T' 'E' 'L' <battery mV, 16 bits> <battery percent 0..100> <RSSI now, raw 16 bits>
  *                     <RSSI of the last frame heard, raw 16 bits, 0 = none yet> <seconds since that frame, 16 bits> C0
  * All 16-bit values big endian, then KISS-escaped. Raw RSSI is the radio's own: dBm = raw / 2 - 160. Writing "TEL"
- * again asks for a frame at once. Clients that never ask (aprs.fi, APRSdroid, older watch apps) never see it. */
+ * again asks for a frame at once. Clients that never ask (aprs.fi, Radio Messenger, RadioMail, older watch apps) never see it. */
 #define KISS_TEL_LEN 12u
 
 typedef struct {
