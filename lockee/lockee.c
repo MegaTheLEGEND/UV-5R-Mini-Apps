@@ -11,7 +11,9 @@
  *
  * Keys: UP / DOWN the next channel in the range (empty memories skipped), PTT transmits on the channel shown, MENU
  * asks for the PIN; the volume is the knob's. The radio's own key lock (* held) works as everywhere: only PTT
- * then. In the settings UP / DOWN choose, digits type a channel, MENU changes, EXIT locks; ABOUT there (the
+ * then. In the settings UP / DOWN choose, digits type a channel, MENU changes, EXIT locks. BELOW NAME: nothing, the
+ * channel's number, or LINE 1 and LINE 2, the owner's text typed here as on a phone. The bottom line has our PTT-ID
+ * while transmitting and the other station's while it is heard (MenuFeature_t revision 2, a newer system). ABOUT there (the
  * owner's only) says how it behaves, what to do with a forgotten PIN, and its limits. Wrong PIN three times: a
  * minute's wait. The settings lock themselves after a minute alone. */
 #include "app/userapp.h"
@@ -23,28 +25,40 @@
 #include "driver/st7735s.h"
 #include "ui/helper.h"
 #include "ui/screen_apps.h"
+#include "ui/textentry.h"
+#include "driver/extflash.h"
 
 #define APP_HOME    1
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.3"
 #define APP_AUTHOR  "@michalsiman"
 #define APP_SYSTEM  "1.0.26"
 #define APP_WARN    "Guards against fingers only: EXIT held at power-on starts the normal screen. Keep the PIN."
 
 #define CHAR_W 6                         /* a letter of UI_PrintString at size 1 */
 
-/* ---- what is kept: the PIN, the range of channels (0-based) */
-#define KEY_REC 0x4C4B4531u              /* "LKE1" */
+/* ---- what is kept: the PIN, the range of channels (0-based), what shows below the name */
+#define KEY_REC 0x4C4B4532u              /* "LKE2" */
+#define KEY_OLD 0x4C4B4531u              /* "LKE1", 1.0 and 1.1: the PIN and the range only (Old_t) */
+#define TEXT_MAX 21u                     /* a line of the owner's text: a row of the screen */
+enum { BELOW_NONE, BELOW_NUMBER, BELOW_TEXT, BELOWS };
 typedef struct {
 	uint8_t  pin[4];                     /* digits */
 	uint16_t first, last;
-	uint8_t  spare[2];
+	uint8_t  below;                      /* BELOW_*: under the channel's name */
+	uint8_t  spare;
+	char     text[2][TEXT_MAX + 1u];     /* BELOW_TEXT: two lines, centered */
 } Rec_t;
+typedef struct {
+	uint8_t  pin[4];
+	uint16_t first, last;
+	uint8_t  spare[2];
+} Old_t;
 
 static const StorageFeature_t *s_store;
 static Rec_t s_rec;
 static bool  s_dirty;
 
-enum { ST_MAIN, ST_PIN, ST_ADMIN, ST_NEWPIN, ST_AGAIN, ST_ABOUT };
+enum { ST_MAIN, ST_PIN, ST_ADMIN, ST_NEWPIN, ST_AGAIN, ST_ABOUT, ST_EDIT };
 static int      s_st;
 static uint8_t  s_in[4], s_in_n;         /* the digits typed */
 static uint8_t  s_new[4];                /* a new PIN, until it is typed again */
@@ -56,7 +70,10 @@ static bool     s_have;                  /* a PIN was chosen: the app is locked 
 static int      s_sel, s_num, s_num_n;   /* the settings' row; a channel number being typed */
 static int      s_state = -1;            /* receiving / sending, as drawn */
 static bool     s_full, s_draw, s_none;  /* s_none: no channel in the range has anything in it */
-static char     s_big[14], s_small[22];
+static char     s_big[14], s_small[2][TEXT_MAX + 1u];   /* as drawn */
+static TextEntry_t s_te;                 /* ST_EDIT: line s_line of the text, typed into s_ebuf */
+static char     s_ebuf[TEXT_MAX + 1u];
+static int      s_line;
 
 static void copy(char *d, const char *s, unsigned n)
 {
@@ -92,7 +109,7 @@ static char *put3(char *o, int v)
 }
 
 /* ---- drawing: each line has a slot that remembers where it was, so a new text clears only what the old one covered */
-enum { SLOT_NAME, SLOT_SMALL, SLOT_STATE, SLOT_NOTE, SLOTS };
+enum { SLOT_NAME, SLOT_SMALL, SLOT_SMALL2, SLOT_STATE, SLOT_NOTE, SLOT_PTTID, SLOTS };
 typedef struct { int x, y, w, h; } Spot_t;
 static Spot_t s_old[SLOTS];
 
@@ -141,11 +158,32 @@ static void save(void)
 		s_dirty = false;                 /* an older system: it lasts until the radio is turned off */
 }
 
+static bool valid(const uint8_t pin[4], uint16_t first, uint16_t last)
+{
+	return first <= last && last < CHANNEL_COUNT && pin[0] <= 9 && pin[1] <= 9 && pin[2] <= 9 && pin[3] <= 9;
+}
+
 static bool load(void)
 {
-	if (s_store && s_store->load(KEY_REC, &s_rec, sizeof s_rec) == sizeof s_rec && s_rec.first <= s_rec.last
-	    && s_rec.last < CHANNEL_COUNT && s_rec.pin[0] <= 9 && s_rec.pin[1] <= 9 && s_rec.pin[2] <= 9 && s_rec.pin[3] <= 9)
+	Rec_t r;
+	Old_t o;
+
+	if (s_store && s_store->load(KEY_REC, &r, sizeof r) == sizeof r && valid(r.pin, r.first, r.last)) {
+		s_rec = r;
+		s_rec.text[0][TEXT_MAX] = s_rec.text[1][TEXT_MAX] = 0;
+		if (s_rec.below >= BELOWS)
+			s_rec.below = BELOW_NUMBER;
 		return true;
+	}
+	memset(&s_rec, 0, sizeof s_rec);
+	s_rec.below = BELOW_NUMBER;          /* as 1.0 and 1.1 showed it */
+	if (s_store && s_store->load(KEY_OLD, &o, sizeof o) == sizeof o && valid(o.pin, o.first, o.last)) {
+		memcpy(s_rec.pin, o.pin, sizeof o.pin);   /* an older version's: kept, and saved the new way */
+		s_rec.first = o.first;
+		s_rec.last = o.last;
+		s_dirty = true;
+		return true;
+	}
 	s_rec.first = 0;                     /* PMR446's 16 channels in memories 1 to 16 is the usual case */
 	s_rec.last = 15;
 	return false;
@@ -186,9 +224,66 @@ static void hold(void)
 		s_none = false;
 }
 
+/* ---- PTT-ID on the bottom line: ours while transmitting, if the radio sends one (app.c ptt_id_start), and the other
+ * station's while it is heard, for the system's hang time after (3 to 10 s); else nothing. Ours is sent when the channel asks for it (channel byte 13: bit 0 at the start, bit 1 at the end) and the ANI
+ * block lets it (external 0xA000 byte 6, the same bits); the codes are at 0xA180 (start) and 0xA190 (end), 0-15
+ * each (0-9, A-D, *, #), 0xFF ends (store/settings.h). Read again every few seconds: the web page or CHIRP can change
+ * them. */
+#define FLASH_ANI     0xA000u
+#define FLASH_UP_CODE 0xA180u
+#define FLASH_DN_CODE 0xA190u
+static uint8_t  s_ani6, s_code[2][16];
+static uint16_t s_id_ms;
+static char     s_pttid[22];
+#if defined(MENU_FEATURE_REV) && MENU_FEATURE_REV >= 2
+static const MenuFeature_t *s_heard;     /* a system that gives the DTMF heard (MenuFeature_t revision 2), or 0 */
+#endif
+
+static void read_pttid(void)
+{
+	uint8_t ani[7];
+
+	EXTFLASH_Read(FLASH_ANI, ani, sizeof ani);
+	s_ani6 = ani[6];
+	EXTFLASH_Read(FLASH_UP_CODE, s_code[0], sizeof s_code[0]);
+	EXTFLASH_Read(FLASH_DN_CODE, s_code[1], sizeof s_code[1]);
+}
+
+/* the bottom line: "TX ID 123" while we transmit with a PTT-ID (the start's code, the end's if only that is sent),
+ * "RX ID 456" while the DTMF heard lasts, else "" */
+static void pttid_text(char *t)
+{
+	static const char DIGITS[] = "0123456789ABCD*#";
+	const Vfo_t *v = APP_Vfo();
+	unsigned on = (v ? v->ptt_id : 0u) & s_ani6 & 3u, w = (on & 1u) ? 0u : 1u;
+	char *o;
+
+	t[0] = 0;
+	if (s_none)
+		return;
+	if (RADIO_State() == RADIO_TX) {
+		if (!on || s_code[w][0] > 15u)
+			return;
+		o = Put(t, "TX ID ");
+		for (unsigned i = 0; i < 14u && s_code[w][i] <= 15u; i++)
+			*o++ = DIGITS[s_code[w][i]];
+		*o = 0;
+		return;
+	}
+#if defined(MENU_FEATURE_REV) && MENU_FEATURE_REV >= 2
+	if (s_heard && s_heard->dtmf) {
+		const char *h = s_heard->dtmf();
+		if (h && h[0])
+			copy(Put(t, "RX ID "), h, 16);
+	}
+#endif
+}
+
 /* ---- the screens */
-static const char *const ROWS[] = { "FIRST CH", "LAST CH", "CHANGE PIN", "ABOUT", "RADIO MENU", "LOCK" };
-#define NROWS 6
+static const char *const ROWS[] = { "FIRST CH", "LAST CH", "BELOW NAME", "LINE 1", "LINE 2", "CHANGE PIN", "ABOUT",
+	"RADIO MENU", "LOCK" };
+enum { ROW_FIRST, ROW_LAST, ROW_BELOW, ROW_LINE1, ROW_LINE2, ROW_PIN, ROW_ABOUT, ROW_MENU, ROW_LOCK, NROWS };
+static const char *const BELOW[] = { "NONE", "NUMBER", "TEXT" };
 
 /* ABOUT, for the owner only (behind the PIN: it says how to get past the lock): pages of 10 lines, "*" a heading */
 static const char *const ABOUT[] = {
@@ -232,6 +327,26 @@ static const char *const ABOUT[] = {
 	"",
 	"",
 	"",
+	"*BELOW THE NAME",
+	"NONE, THE CHANNEL'S",
+	" NUMBER, OR TEXT:",
+	" LINE 1 AND LINE 2,",
+	" UP TO 21 CHARACTERS",
+	" EACH, CENTERED",
+	"TYPED AS ON A PHONE:",
+	" # LETTERS/DIGITS,",
+	" * DELETES",
+	"",
+	"*PTT ID",
+	"BOTTOM LINE:",
+	"TX ID: OURS, WHILE",
+	" SENDING, IF THE",
+	" CHANNEL SENDS ONE",
+	"RX ID: THE OTHER",
+	" STATION'S, A FEW",
+	" SECONDS AFTER IT",
+	" (A NEWER SYSTEM)",
+	"SET IT IN CHIRP",
 	"*MISTAKES",
 	"GITHUB ISSUES:",
 	"MICHALSIMAN/",
@@ -259,11 +374,18 @@ static void draw_about(void)
 static void draw_admin(void)
 {
 	for (int i = 0; i < NROWS; i++) {
-		char v[8] = "";
+		char v[14] = "";
 		uint16_t c = i == s_sel ? COLOR_ACCENT : COLOR_TEXT;
-		int y = 18 + i * 14;
+		int y = 17 + i * 11;
 
-		if (i == 0 || i == 1) {
+		if (i == ROW_BELOW)
+			copy(v, BELOW[s_rec.below], sizeof v);
+		else if (i == ROW_LINE1 || i == ROW_LINE2) {   /* its start: 12 characters, "." if there is more */
+			const char *t = s_rec.text[i - ROW_LINE1];
+			copy(v, t[0] ? t : "-", 13);
+			if (len(t) > 12u)
+				v[11] = '.';
+		} else if (i == ROW_FIRST || i == ROW_LAST) {
 			if (i == s_sel && s_num_n) {         /* the digits typed so far, at the right: "_12" */
 				put3(v, s_num);
 				for (int k = 0; k < 3 - s_num_n; k++)
@@ -271,13 +393,13 @@ static void draw_admin(void)
 			} else
 				put3(v, (i == 0 ? s_rec.first : s_rec.last) + 1);
 		}
-		ST7735S_FillRect(0, (uint8_t)(y - 2), 128, 12, i == s_sel ? COLOR_BAR : COLOR_BG);
+		ST7735S_FillRect(0, (uint8_t)(y - 1), 128, 11, i == s_sel ? COLOR_BAR : COLOR_BG);
 		UI_PrintString(ROWS[i], 4, (uint8_t)y, c, i == s_sel ? COLOR_BAR : COLOR_BG, 1);
 		if (v[0])
 			UI_PrintString(v, (uint8_t)(124 - (int)len(v) * CHAR_W), (uint8_t)y, i == s_sel && s_num_n ? COLOR_WARN : COLOR_DIM,
 			               i == s_sel ? COLOR_BAR : COLOR_BG, 1);
 	}
-	UI_PrintString("EXIT LOCKS", 34, 110, COLOR_DIM, COLOR_BG, 1);
+	UI_PrintString("EXIT LOCKS", 34, 118, COLOR_DIM, COLOR_BG, 1);
 }
 
 static void draw_pin(void)
@@ -300,40 +422,78 @@ static void draw_pin(void)
 	line(s_st == ST_PIN ? "EXIT BACK" : s_st == ST_NEWPIN ? "4 DIGITS" : "", 104, 1, COLOR_DIM, SLOT_NOTE);
 }
 
+/* typing a line: the system's typing service (ui/textentry.h), as on a phone */
+static void draw_edit(void)
+{
+	char t[TEXT_MAX + 2u], m[12];
+
+	TEXT_Line(&s_te, t, TEXT_MAX);
+	Print(1, t, COLOR_ACCENT);
+	Put(Put(m, "TYPING "), TEXT_ModeName(&s_te));
+	Print(3, m, COLOR_DIM);
+	Print(6, "# LETTERS/DIGITS", COLOR_TEXT);
+	Print(7, "* DELETE", COLOR_TEXT);
+	Print(8, "UP/DN  THE LETTER", COLOR_TEXT);
+	Print(9, "MENU OK  EXIT CANCEL", COLOR_TEXT);
+}
+
+static void edit_end(void)
+{
+	if (s_st == ST_EDIT)
+		TEXT_End();
+}
+
 /* the main screen: what to show now; true: it changed */
 static bool look(void)
 {
-	char big[14] = "", small[22] = "", num[4];
+	char big[14] = "", small[2][TEXT_MAX + 1u] = { "", "" }, num[4];
 	int ch = APP_Channel();
 
 	if (s_none) {
 		copy(big, "EMPTY", sizeof big);
-		copy(small, "NO CHANNEL", sizeof small);
+		copy(small[0], "NO CHANNEL", sizeof small[0]);
 	} else if (ch >= 0) {
 		const char *name = APP_ChannelName();
-		char *o;
 
 		put3(num, ch + 1);
-		o = Put(small, "CH ");
-		Put(o, num);
+		if (s_rec.below == BELOW_NUMBER)
+			Put(Put(small[0], "CH "), num);
+		else if (s_rec.below == BELOW_TEXT) {
+			copy(small[0], s_rec.text[0], sizeof small[0]);
+			copy(small[1], s_rec.text[1], sizeof small[1]);
+		}
 		if (name && name[0] && name[0] != ' ')
 			copy(big, name, sizeof big);
 		else
 			copy(big, num, sizeof big);
 	}
-	if (same(big, s_big) && same(small, s_small))
+	if (same(big, s_big) && same(small[0], s_small[0]) && same(small[1], s_small[1]))
 		return false;
 	copy(s_big, big, sizeof s_big);
-	copy(s_small, small, sizeof s_small);
+	copy(s_small[0], small[0], sizeof s_small[0]);
+	copy(s_small[1], small[1], sizeof s_small[1]);
 	return true;
+}
+
+/* the name, and below it the number (small) or the owner's two lines (large if they fit), or nothing: then the name
+ * a little lower */
+static void draw_main(void)
+{
+	bool text = s_rec.below == BELOW_TEXT && !s_none;
+	bool empty = !s_small[0][0] && !s_small[1][0];
+
+	line(s_big, empty ? 40 : text ? 24 : 30, 4, COLOR_TEXT, SLOT_NAME);
+	line(s_small[0], text ? 62 : 72, text ? 2 : 1, text ? COLOR_TEXT : COLOR_DIM, SLOT_SMALL);
+	line(s_small[1], 80, 2, COLOR_TEXT, SLOT_SMALL2);
 }
 
 static void to_main(void)
 {
+	edit_end();
 	s_st = ST_MAIN;
 	s_in_n = 0;
 	s_num_n = 0;
-	s_big[0] = s_small[0] = 0;
+	s_big[0] = s_small[0][0] = s_small[1][0] = 0;
 	s_state = -1;
 	s_full = true;
 	if (s_dirty)
@@ -343,6 +503,11 @@ static void to_main(void)
 static void enter(void)
 {
 	s_store = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1);
+	read_pttid();
+	s_id_ms = 0;
+#if defined(MENU_FEATURE_REV) && MENU_FEATURE_REV >= 2
+	s_heard = (const MenuFeature_t *)SYS_Feature(SYS_FEATURE_MENU, 2);
+#endif
 	s_dirty = false;
 	s_wrong = 0;
 	s_wait_ms = s_idle_ms = 0;
@@ -361,6 +526,8 @@ static void enter(void)
 
 static void leave(void)
 {
+	edit_end();
+	s_st = ST_MAIN;
 	if (s_dirty)
 		save();
 }
@@ -420,7 +587,7 @@ static void num_set(void)
 		RADIO_Beep(400, 120);
 		return;
 	}
-	if (s_sel == 0) {
+	if (s_sel == ROW_FIRST) {
 		s_rec.first = (uint16_t)ch;
 		if (s_rec.last < s_rec.first)
 			s_rec.last = s_rec.first;
@@ -434,7 +601,7 @@ static void num_set(void)
 
 static AppsResult_t admin_key(KEY_Code_t k, int d)
 {
-	if (d >= 0 && s_sel <= 1) {
+	if (d >= 0 && s_sel <= ROW_LAST) {
 		s_num = s_num_n ? s_num * 10 + d : d;
 		if (++s_num_n == 3)
 			num_set();
@@ -446,18 +613,27 @@ static AppsResult_t admin_key(KEY_Code_t k, int d)
 		s_num_n = 0;
 		s_sel = (s_sel + (k == KEY_ACT_UP ? NROWS - 1 : 1)) % NROWS;   /* UP is the row above */
 	} else if (k == KEY_ACT_MENU) {
-		if (s_sel == 2) {
+		if (s_sel == ROW_BELOW) {
+			s_rec.below = (uint8_t)((s_rec.below + 1u) % BELOWS);
+			s_dirty = true;
+		} else if (s_sel == ROW_LINE1 || s_sel == ROW_LINE2) {
+			s_line = s_sel - ROW_LINE1;
+			copy(s_ebuf, s_rec.text[s_line], sizeof s_ebuf);
+			TEXT_Start(&s_te, s_ebuf, TEXT_MAX, TEXT_FREE);
+			s_st = ST_EDIT;
+			s_full = true;
+		} else if (s_sel == ROW_PIN) {
 			s_st = ST_NEWPIN;
 			s_in_n = 0;
 			s_full = true;
-		} else if (s_sel == 3) {
+		} else if (s_sel == ROW_ABOUT) {
 			s_st = ST_ABOUT;
 			s_page = 0;
 			s_full = true;
-		} else if (s_sel == 4) {
+		} else if (s_sel == ROW_MENU) {
 			to_main();                   /* coming back from the radio's menu, it is locked */
 			return APPS_EXIT;            /* the home app: the radio's menu; opened from APPS: back there */
-		} else if (s_sel == 5)
+		} else if (s_sel == ROW_LOCK)
 			to_main();
 	} else if (k == KEY_ACT_EXIT)
 		to_main();
@@ -499,6 +675,18 @@ static AppsResult_t key(KEY_Code_t k)
 				pin_done();
 		}
 		return APPS_STAY;
+	case ST_EDIT: {
+		TextResult_t r = TEXT_Key(&s_te, k, gAppsUptimeMs);
+		if (r == TEXT_DONE) {
+			copy(s_rec.text[s_line], s_ebuf, sizeof s_rec.text[s_line]);
+			s_dirty = true;
+		}
+		if (r != TEXT_EDITING) {
+			s_st = ST_ADMIN;             /* TEXT_Key ended the typing */
+			s_full = true;
+		}
+		return APPS_STAY;
+	}
 	case ST_ABOUT:
 		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN)
 			s_page = (s_page + (k == KEY_ACT_UP ? ABOUT_PAGES - 1 : 1)) % ABOUT_PAGES;
@@ -537,6 +725,14 @@ static AppsResult_t tick(bool full)
 		s_draw = false;
 		return APPS_STAY;
 	}
+	if (s_st == ST_EDIT) {
+		if (full)
+			wipe(s_line ? "LINE 2" : "LINE 1");
+		if (full || s_draw)
+			draw_edit();
+		s_draw = false;
+		return APPS_STAY;
+	}
 	if (s_st == ST_ABOUT) {
 		if (full || s_draw) {
 			if (full)
@@ -556,7 +752,7 @@ static AppsResult_t tick(bool full)
 	}
 	if (full) {
 		wipe("");
-		s_big[0] = s_small[0] = 0;
+		s_big[0] = s_small[0][0] = s_small[1][0] = s_pttid[0] = 0;
 		s_state = -1;
 	}
 	s_look_ms = (uint16_t)(s_look_ms + APP_TICK_MS);
@@ -564,16 +760,26 @@ static AppsResult_t tick(bool full)
 		if (s_look_ms >= 500u) {
 			s_look_ms = 0;
 			hold();
+			if ((s_id_ms = (uint16_t)(s_id_ms + 500u)) >= 5000u) {
+				s_id_ms = 0;
+				read_pttid();
+			}
 		}
-		if (look() || full) {
-			line(s_big, 40, 4, COLOR_TEXT, SLOT_NAME);
-			line(s_small, 80, 1, COLOR_DIM, SLOT_SMALL);
-		}
+		if (look() || full)
+			draw_main();
 		s_draw = false;
 	}
 	if (state != s_state) {
 		s_state = state;
-		line(state == 2 ? "SENDING" : state == 1 ? "RECEIVING" : "", 98, 2, state == 2 ? COLOR_WARN : COLOR_RX, SLOT_STATE);
+		line(state == 2 ? "SENDING" : state == 1 ? "RECEIVING" : "", 100, 2, state == 2 ? COLOR_WARN : COLOR_RX, SLOT_STATE);
+	}
+	{
+		char id[22];
+		pttid_text(id);                  /* every tick: the codes come in while it is heard */
+		if (!same(id, s_pttid)) {
+			copy(s_pttid, id, sizeof s_pttid);
+			line(s_pttid, 119, 1, id[0] == 'T' ? COLOR_WARN : COLOR_INFO, SLOT_PTTID);
+		}
 	}
 	return APPS_STAY;
 }
