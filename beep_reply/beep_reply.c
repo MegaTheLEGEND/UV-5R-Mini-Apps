@@ -1,15 +1,16 @@
-/* BEEP REPLY v1.6 - Open UV-5R Mini custom app
+/* BEEP REPLY v1.7 - Open UV-5R Mini custom app
  * RF transmit attempt using the same RADIO_StartTx/RADIO_TxTone path
  * as the TONECALL application. Not yet verified on hardware.
+ * Re-arms immediately after TX ends; no post-reply cooldown.
  * MENU: manual transmit test; UP/DOWN: 100 ms delay increments.
  * Uses selected VFO frequency. Normal firmware TX offset/channel
  * rules still apply; set SHIFT OFF for simplex RX=TX.
  * Transmit only on frequencies where permitted and identify as required.
  * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
  */
-
+ 
 #include "app/userapp.h"
-#define APP_VERSION "1.6"
+#define APP_VERSION "1.7"
 #define APP_WARN "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
 #define DELAY_MIN 100u
 #define DELAY_MAX 5000u
@@ -17,10 +18,9 @@
 #define TX_LEAD 150u
 #define TONE_MS 1000u
 #define RX_MIN_MS 150u
-#define COOLDOWN_MS 5000u
 #define RF_TONE_2100 20u /* Closest documented RF TX preset to 2000 Hz. */
 
-typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD_IN, TX_TONE, COOLDOWN } Phase;
+typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD_IN, TX_TONE } Phase;
 static Phase phase;
 static uint32_t stamp;
 static uint32_t call_start;
@@ -36,11 +36,10 @@ static void detach_tx(void)
         RADIO_EndTx();
 }
 
-static void cooldown(const char *reason)
+static void finish_tx(const char *reason)
 {
     detach_tx();
-    phase = COOLDOWN;
-    stamp = gAppsUptimeMs;
+    phase = IDLE;
     message = reason;
     redraw = true;
 }
@@ -140,7 +139,7 @@ static AppsResult_t tick(bool full)
         break;
     case TX_LEAD_IN:
         if (RADIO_State() != RADIO_TX) {
-            cooldown("TX DROPPED");
+            finish_tx("TX DROPPED");
         } else if ((uint32_t)(now - stamp) >= TX_LEAD) {
             /* True RF tone API instead of RADIO_Beep (speaker only). */
             (void)RADIO_TxTone(RF_TONE_2100, true);
@@ -152,17 +151,9 @@ static AppsResult_t tick(bool full)
         break;
     case TX_TONE:
         if (RADIO_State() != RADIO_TX)
-            cooldown("TX INTERRUPTED");
+            finish_tx("TX INTERRUPTED");
         else if ((uint32_t)(now - stamp) >= TONE_MS)
-            cooldown("TX FINISHED");
-        break;
-    case COOLDOWN:
-        if ((uint32_t)(now - stamp) >= COOLDOWN_MS) {
-            phase = rx ? RX_STARTED : IDLE;
-            call_start = now;
-            message = rx ? "RECEIVING" : "LISTENING";
-            redraw = true;
-        }
+            finish_tx("LISTENING");
         break;
     }
     if (full || redraw) {
@@ -172,7 +163,7 @@ static AppsResult_t tick(bool full)
         char *out = Put(label, "DELAY ");
         out = PutInt(out, delay_ms);
         Put(out, " MS");
-        Clear("BEEP REPLY", "1.6");
+        Clear("BEEP REPLY", "1.7");
         Print(2, message, COLOR_TEXT);
         Print(3, freq, COLOR_ACCENT);
         Print(4, label, COLOR_INFO);
@@ -189,3 +180,4 @@ USER_APP("BEEP REPLY", enter, key, tick, leave,
          "UP/DN  DELAY +/-100MS\n"
          "MENU  MANUAL TX TEST\n"
          "EXIT  STOP AND LEAVE");
+
