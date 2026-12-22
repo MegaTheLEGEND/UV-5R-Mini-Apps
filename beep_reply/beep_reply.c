@@ -11,6 +11,7 @@
  
 #include "app/userapp.h"
 #define APP_VERSION "1.7"
+#define APP_WARN "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
 #define DELAY_MIN 100u
 #define DELAY_MAX 5000u
 #define DELAY_STEP 100u
@@ -175,7 +176,7 @@ static AppsResult_t tick(bool full)
     }
     return APPS_STAY;
 }
-USER_APP("BEEP REPLY 2", enter, key, tick, leave,
+USER_APP("BEEP REPLY", enter, key, tick, leave,
          "UP/DN  DELAY +/-100MS\n"
          "MENU  MANUAL TX TEST\n"
          "EXIT  STOP AND LEAVE");
