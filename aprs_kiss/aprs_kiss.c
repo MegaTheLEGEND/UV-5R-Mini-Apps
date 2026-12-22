@@ -77,6 +77,25 @@
  * callsign with 1-5 quick replies and automatic ACK while no BLE client is subscribed; key 7 cycles the
  * auto-beacon interval (OFF, 10M, 15M, 30M), also skipped while a BLE client is subscribed.
  */
+/* Known Limitations / Known Bugs (stock OpenUV 1.0.26 + BLE KISS):
+ * 1. RX frame length (OpenUV firmware): FSKRX_Poll / AX25_RxBit hard-limits received frames to
+ *    AX25_MIN_FRAME=18..AX25_MAX_FRAME=256 bytes including 2-byte FCS (16..254 bytes KISS payload).
+ *    Incoming 15-byte AX.25 S/U control frames without digipeaters (SABM/UA/RR/DISC) and incoming
+ *    frames > 254 bytes payload (e.g. long Enhanced Messaging / 256-byte info + path) are dropped by
+ *    the firmware modem on RX, even though TX supports 15..330 bytes via RADIO_SendAfsk.
+ * 2. TX queue depth: KISS_AIR_SLOTS = 4 frames. Bursts larger than 4 frames while transmitting at
+ *    1200 bps drop excess frames (counted in D).
+ * 3. BLE ATT MTU = 23: single 27-byte Link Layer ACL packet per PDU (max 20 KISS bytes per write or
+ *    notification); clients stream-reassemble across packets. No L2CAP TX fragmentation.
+ * 4. No CAT / frequency control over BLE KISS: clients like Radio Messenger cannot auto-switch
+ *    between APRS and Enhanced frequencies; tune manually on the radio (keys 2/3 or UP/DOWN).
+ * 5. Fixed TX tail: KISS TXTAIL is stored and displayed, but RADIO_SendAfsk always sends 3 post-flags
+ *    (~20 ms at 1200 bps) and blocks the main loop for the full transmit duration.
+ * 6. Half-duplex 1200 bps Bell 202 AFSK only: KISS Full Duplex skips CSMA but the BK4819 cannot
+ *    receive while transmitting; no 9600 bps G3RUH or FX.25 FEC.
+ * 7. No BLE pairing / encryption: SMP pairing is rejected so iOS/Android/watch KISS clients connect
+ *    without a passkey; any connected client can key PTT when radio TX checks pass.
+ */
 #include "app/userapp.h"
 #include "bt/bt.h"
 #include "radio/ax25.h"
@@ -178,9 +197,10 @@ typedef struct {
 	uint8_t  pend[27];
 	uint8_t  pend_n;
 	uint16_t pend_cid;
-	uint8_t  ob[512];
+	uint8_t  ob[768];
 	uint16_t ob_n;
 	uint8_t  enc[KISS_ENCODE_MAX];
+	uint8_t  scratch[KISS_AIR_MAX];    /* shared off-stack frame buffer for pump_cache() and try_tx() */
 	char     last[22];
 	char     why[22];
 	uint16_t nrx, ntx, ndeny, nmiss;
@@ -202,7 +222,7 @@ typedef struct {
 	uint8_t  own_dirty;                /* own position, RX mode or units not saved yet */
 	uint8_t  units;                    /* distance units: 0 km, 1 mi, 2 NM (1.94) */
 	uint8_t  last_frame[KISS_PAYLOAD_MAX]; /* last heard frame shown on line 5, to draw it again in other units */
-	uint8_t  last_len;                 /* its length, 0 none or not shown as station and distance */
+	uint16_t last_len;                 /* its length, 0 none or not shown as station and distance */
 	uint8_t  view;                     /* active view: main, help, stations, messages (1.97) */
 	uint8_t  view_drawn;               /* which view is currently on screen */
 	uint8_t  view_dirty;               /* redraw active sub-view */
@@ -790,7 +810,7 @@ static void heard(Work *w, const uint8_t *frame, unsigned len)
 	if (aprspos_line(frame, len, w->own_known, w->own_lat, w->own_lon, w->units, text)) {
 		if (len <= sizeof w->last_frame) {
 			memcpy(w->last_frame, frame, len);
-			w->last_len = (uint8_t)len;
+			w->last_len = (uint16_t)len;
 		}
 		set_text(w->last, sizeof w->last, text);
 	} else {
@@ -816,7 +836,6 @@ static void heard(Work *w, const uint8_t *frame, unsigned len)
  * A client that asked for AGE frames gets one before each cached frame (kiss.h). */
 static void pump_cache(Work *w)
 {
-	uint8_t frame[KISS_PAYLOAD_MAX];
 	uint8_t age[KISS_AGE_LEN * 2u + 3u];
 
 	if (!w->up || !w->gatt.cccd) {
@@ -844,11 +863,11 @@ static void pump_cache(Work *w)
 		return;
 	while (w->cache.count) {
 		uint32_t t = 0;
-		unsigned n = fcache_peek(&w->cache, frame, sizeof frame, &t), an = 0, en;
+		unsigned n = fcache_peek(&w->cache, w->scratch, KISS_PAYLOAD_MAX, &t), an = 0, en;
 
 		if (!n)
 			continue;                  /* too long: fcache_peek dropped it */
-		en = kiss_encode(frame, n, w->enc, sizeof w->enc);
+		en = kiss_encode(w->scratch, n, w->enc, sizeof w->enc);
 		if (!en) {
 			fcache_pop(&w->cache);
 			continue;
@@ -1005,7 +1024,6 @@ static void try_beacon(Work *w)
 
 static void try_tx(Work *w)
 {
-	uint8_t frame[KISS_AIR_MAX];
 	unsigned n;
 
 	if (!kiss_pending(&w->kiss)) {
@@ -1019,13 +1037,13 @@ static void try_tx(Work *w)
 	APP_OwnSide();
 	if (!kiss_csma(&w->kiss, RADIO_Carrier() ? 1 : 0, gAppsUptimeMs, w->csma_start, &w->csma_next, Random(256)))
 		return;
-	n = kiss_take(&w->kiss, frame, sizeof frame);
+	n = kiss_take(&w->kiss, w->scratch, sizeof w->scratch);
 	w->csma_start = 0;
 	if (!n)
 		return;
-	learn_own(w, frame, n >= 2u ? n - 2u : 0u);   /* the watch's own position report, FCS left off */
+	learn_own(w, w->scratch, n >= 2u ? n - 2u : 0u);   /* the watch's own position report, FCS left off */
 	pump_in(w);
-	tx_frame(w, frame, n, "SENT");
+	tx_frame(w, w->scratch, n, "SENT");
 	pump_in(w);
 }
 

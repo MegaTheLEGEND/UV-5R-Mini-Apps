@@ -7,8 +7,9 @@
  *   RX notify 00000003-ba2a-46c9-ae49-01b0961f68bb  radio -> phone
  *
  * UUIDs are stored little-endian, which is how they go on the air.
- * ATT MTU stays 23, so one notification carries at most 20 KISS bytes.
- * A frame is a byte stream and may span notifications.
+ * Known limitation: ATT MTU stays 23 (single 27-byte Link Layer ACL packet per PDU,
+ * matching OpenUV BT_Raw without L2CAP TX fragmentation), so each write or notification
+ * carries at most 20 KISS bytes. A KISS frame is a byte stream and may span packets.
  */
 #ifndef APRS_KISS_GATT_KISS_H
 #define APRS_KISS_GATT_KISS_H
