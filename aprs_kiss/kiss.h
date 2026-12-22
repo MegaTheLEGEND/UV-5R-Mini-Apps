@@ -25,10 +25,13 @@
 #define KISS_SETHW    0x06u
 #define KISS_RETURN   0x0Fu
 
-#define KISS_PAYLOAD_MAX 240u                              /* bytes before the FCS */
-#define KISS_PAYLOAD_MIN 16u                               /* two addresses, control, PID */
+/* AX.25 v2.2 allows up to 330 bytes before FCS (10 addresses + 2-byte control + PID + 256-byte info).
+ * TX (RADIO_SendAfsk) supports the full 330-byte payload; stock OpenUV RX (FSKRX_Poll / AX25_RxBit)
+ * enforces AX25_MIN_FRAME=18 and AX25_MAX_FRAME=256 (16..254 bytes before FCS). */
+#define KISS_PAYLOAD_MAX 330u                              /* bytes before the FCS (full AX.25 v2.2) */
+#define KISS_PAYLOAD_MIN 15u                               /* two addresses + control (AX.25 S/U frames) */
 #define KISS_AIR_MAX     (KISS_PAYLOAD_MAX + 2u)
-#define KISS_AIR_SLOTS   2u
+#define KISS_AIR_SLOTS   4u
 #define KISS_ENCODE_MAX  (KISS_PAYLOAD_MAX * 2u + 3u)
 
 /* Radio-to-client extension, opt-in only: a client that writes SetHardware with the 3-byte payload
@@ -63,7 +66,7 @@ typedef struct {
 	uint8_t  tel;                                      /* 1: the client asked for TEL frames (SetHardware "TEL") */
 	uint8_t  tel_ask;                                  /* 1: a TEL frame is due at once */
 	uint16_t n;
-	uint8_t  buf[KISS_PAYLOAD_MAX];
+	uint8_t  buf[KISS_AIR_MAX];                        /* payload + 2-byte FCS appended in finish() */
 	uint8_t  qh, qn;
 	uint16_t qlen[KISS_AIR_SLOTS];
 	uint8_t  q[KISS_AIR_SLOTS][KISS_AIR_MAX];

@@ -17,7 +17,7 @@
 #define FCACHE_BYTES   2048u                 /* about 25 typical APRS position frames */
 #define FCACHE_HDR     6u
 #define FCACHE_DUPE_MS 30000u                /* the usual APRS duplicate window */
-#define FCACHE_FRAME_MAX 240u                /* KISS_PAYLOAD_MAX: longer frames cannot be KISS-encoded here anyway */
+#define FCACHE_FRAME_MAX 330u                /* KISS_PAYLOAD_MAX: matches TX/KISS max frame size */
 
 typedef struct {
 	uint16_t head;                           /* offset of the oldest record */
