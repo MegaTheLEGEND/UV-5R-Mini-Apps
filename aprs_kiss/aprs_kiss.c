@@ -19,8 +19,8 @@
  *
  * The phone:
  * The radio shows up as UV5RKISS. The service is the same BLE KISS that aprs.fi uses.
- * NA7Q's APRSdroid can read BLE KISS. ATAK's UV-PRO plugin wants classic
- * Bluetooth serial, so ATAK is reached through APRSdroid and the APRS Import plugin.
+ * Standard APRSdroid uses Classic Bluetooth SPP or TCP KISS rather than BLE KISS
+ * directly (use a local BLE-to-TCP KISS bridge if connecting APRSdroid or ATAK).
  * A connected phone can key the transmitter when the radio's checks allow it.
  */
 /* APRS KISS: a UV-5R Mini app that is a KISS TNC over Bluetooth LE.
