@@ -10,7 +10,7 @@
 #define T9_TIMEOUT_MS 1000u
 typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD, TX_MORSE } Phase;
 static Phase phase;
-static uint32_t stamp, call_start, last_t9_ms;
+static uint32_t stamp, call_start, last_t9_ms, shown_freq;
 static uint16_t delay_ms;
 static bool redraw, editing, tone_on;
 static const char *message;
@@ -61,6 +61,7 @@ static void enter(void) {
     for(i=0;i<=MAX_CALL;++i) callsign[i]=0;
     call_len=0; prev_digit=10; tap=0; last_t9_ms=0;
     delay_ms=1000; phase=IDLE; stamp=call_start=0;
+    shown_freq=APP_Vfo()->freq;
     editing=true; tone_on=false; message="ENTER CALLSIGN"; redraw=true;
 }
 static void leave(void) { stop_tx(); }
@@ -114,6 +115,11 @@ static AppsResult_t key(KEY_Code_t k) {
 static AppsResult_t tick(bool full) {
     uint32_t now=gAppsUptimeMs;
     bool rx=RADIO_Carrier();
+    /* Refresh when the selected VFO frequency changes. */
+    if(APP_Vfo()->freq != shown_freq) {
+        shown_freq=APP_Vfo()->freq;
+        redraw=true;
+    }
     if(editing && prev_digit!=10 &&
        (uint32_t)(now-last_t9_ms)>=T9_TIMEOUT_MS) {
         prev_digit=10; /* Next same-key press inserts a new character. */
@@ -157,16 +163,19 @@ static AppsResult_t tick(bool full) {
         break;
     }
     if(full||redraw) {
-        char label[22]; char *p=Put(label,"DELAY ");
+        char label[22]; char freq[16];
+        APPS_FormatMhz(freq, shown_freq);
+        char *p=Put(label,"DELAY ");
         p=PutInt(p,delay_ms/1000); Put(p," SEC");
-        Clear("BEEP REPLY", "1.8 T9 DELETE");
+        Clear("BEEP REPLY", "1.8 MONITOR");
         Print(2,message,COLOR_TEXT);
         Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
-        Print(4,label,COLOR_INFO);
-        Print(5,editing?"T9: 1S AUTO NEXT":"RX MONITOR ACTIVE",COLOR_INFO);
-        Print(6,"UP/DN: 1-3 SEC",COLOR_DIM);
-        Print(7,"MENU: SAVE / TEST",COLOR_WARN);
-        Print(8,"*: DEL  EXIT: LEAVE",COLOR_DIM);
+        Print(4,freq,COLOR_ACCENT);
+        Print(5,label,COLOR_INFO);
+        Print(6,editing?"T9: 1S AUTO NEXT":"RX MONITOR ACTIVE",COLOR_INFO);
+        Print(7,"UP/DN: 1-3 SEC",COLOR_DIM);
+        Print(8,"MENU: SAVE / TEST",COLOR_WARN);
+        Print(9,"*: DEL  EXIT: LEAVE",COLOR_DIM);
         redraw=false;
     }
     return APPS_STAY;
