@@ -83,6 +83,18 @@ static AppsResult_t key(KEY_Code_t k) {
         if(editing) { editing=false; message="LISTENING"; redraw=true; return APPS_STAY; }
         stop_tx(); return APPS_EXIT;
     }
+    /* Asterisk deletes the last entered callsign character. */
+    if(editing && k==KEY_STAR) {
+        if(call_len>0) {
+            --call_len;
+            callsign[call_len]='\0';
+        }
+        prev_digit=10;
+        tap=0;
+        last_t9_ms=0;
+        redraw=true;
+        return APPS_STAY;
+    }
     if(k==KEY_ACT_MENU) {
         if(editing) { editing=false; prev_digit=10; message="LISTENING"; }
         else if(phase==IDLE&&!RADIO_Carrier()) begin_tx();
@@ -147,14 +159,14 @@ static AppsResult_t tick(bool full) {
     if(full||redraw) {
         char label[22]; char *p=Put(label,"DELAY ");
         p=PutInt(p,delay_ms/1000); Put(p," SEC");
-        Clear("BEEP REPLY", "1.8 T9 AUTO");
+        Clear("BEEP REPLY", "1.8 T9 DELETE");
         Print(2,message,COLOR_TEXT);
         Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
         Print(4,label,COLOR_INFO);
         Print(5,editing?"T9: 1S AUTO NEXT":"RX MONITOR ACTIVE",COLOR_INFO);
         Print(6,"UP/DN: 1-3 SEC",COLOR_DIM);
         Print(7,"MENU: SAVE / TEST",COLOR_WARN);
-        Print(8,"EXIT: BACK / LEAVE",COLOR_DIM);
+        Print(8,"*: DEL  EXIT: LEAVE",COLOR_DIM);
         redraw=false;
     }
     return APPS_STAY;
