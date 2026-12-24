@@ -1,88 +1,82 @@
-/* BEEP REPLY 3 v2.0 - adapted from user's BEEP REPLY v1.6.
- * Morse reply over RF, not a local speaker beep.
- * WARNING: experimental; test into a dummy load only.
- * VIBE CODED BY ROSTISLAV PERSION 2026
+/* BEEP REPLY v1.9: T9 auto-advance after 1000 ms.
+ * Experimental RF app; test with a dummy load.
  */
- 
 #include "app/userapp.h"
 #define APP_VERSION "1.8"
 #define DOT_MS 100u
 #define RF_TONE_2100 20u
 #define RX_MIN_MS 150u
 #define MAX_CALL 12u
-
+#define T9_TIMEOUT_MS 1000u
 typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD, TX_MORSE } Phase;
 static Phase phase;
-static uint32_t stamp, call_start;
+static uint32_t stamp, call_start, last_t9_ms;
 static uint16_t delay_ms;
 static bool redraw, editing, tone_on;
 static const char *message;
 static char callsign[MAX_CALL+1];
 static unsigned call_len, prev_digit, tap, char_pos, element_pos;
-static const char *groups[10] = {"0","1","ABC2","DEF3","GHI4","JKL5","MNO6","PQRS7","TUV8","WXYZ9"};
-static const char *morse[36] = {
+static const char *groups[10]={"0","1","ABC2","DEF3","GHI4","JKL5","MNO6","PQRS7","TUV8","WXYZ9"};
+static const char *morse[36]={
  ".-","-...","-.-.","-..",".","..-.","--.","....","..",".---",
  "-.-",".-..","--","-.","---",".--.","--.-",".-.","...","-",
  "..-","...-",".--","-..-","-.--","--..",
  "-----",".----","..---","...--","....-",".....","-....","--...","---..","----."
 };
 static const char *code_for(char c) {
-    if(c>='A' && c<='Z') return morse[c-'A'];
-    if(c>='0' && c<='9') return morse[26+c-'0'];
+    if(c>='A'&&c<='Z') return morse[c-'A'];
+    if(c>='0'&&c<='9') return morse[26+c-'0'];
     return "";
 }
 static void tone(bool on) {
-    if(tone_on != on) { (void)RADIO_TxTone(RF_TONE_2100,on); tone_on=on; }
+    if(tone_on!=on) { (void)RADIO_TxTone(RF_TONE_2100,on); tone_on=on; }
 }
 static void stop_tx(void) {
     tone(false);
-    if(phase==TX_LEAD || phase==TX_MORSE) RADIO_EndTx();
+    if(phase==TX_LEAD||phase==TX_MORSE) RADIO_EndTx();
 }
 static void listen(const char *msg) {
     stop_tx(); phase=IDLE; message=msg; redraw=true;
 }
 static void next_element(uint32_t now) {
-    const char *code;
     while(char_pos<call_len) {
-        code=code_for(callsign[char_pos]);
-        if(code[element_pos]) {
-            tone(true);
-            stamp=now;
-            return;
-        }
+        const char *code=code_for(callsign[char_pos]);
+        if(code[element_pos]) { tone(true); stamp=now; return; }
         ++char_pos; element_pos=0;
     }
     listen("SENT - LISTENING");
 }
 static void begin_tx(void) {
-    if(!call_len || RADIO_Carrier()) { phase=IDLE; message="NO CALL / BUSY"; redraw=true; return; }
-    if(RADIO_State()==RADIO_TX || !APP_TuneFreq(APP_Vfo()->freq)) {
+    if(!call_len||RADIO_Carrier()) { phase=IDLE; message="NO CALL / BUSY"; redraw=true; return; }
+    if(RADIO_State()==RADIO_TX||!APP_TuneFreq(APP_Vfo()->freq)) {
         phase=IDLE; message="TX NOT READY"; redraw=true; return;
     }
-    if(!RADIO_StartTx()) {
-        phase=IDLE; message="TX REFUSED"; redraw=true; return;
-    }
-    tone_on=false; char_pos=0; element_pos=0;
+    if(!RADIO_StartTx()) { phase=IDLE; message="TX REFUSED"; redraw=true; return; }
+    tone_on=false; char_pos=element_pos=0;
     phase=TX_LEAD; stamp=gAppsUptimeMs;
     message="TX CALLSIGN"; redraw=true;
 }
 static void enter(void) {
     unsigned i;
     for(i=0;i<=MAX_CALL;++i) callsign[i]=0;
-    call_len=0; prev_digit=10; tap=0;
+    call_len=0; prev_digit=10; tap=0; last_t9_ms=0;
     delay_ms=1000; phase=IDLE; stamp=call_start=0;
     editing=true; tone_on=false; message="ENTER CALLSIGN"; redraw=true;
 }
 static void leave(void) { stop_tx(); }
 static void digit(unsigned d) {
+    uint32_t now=gAppsUptimeMs;
     unsigned n=0; const char *g=groups[d];
     while(g[n]) ++n;
+    /* One second without another press commits the current character. */
+    if(prev_digit!=10 && (uint32_t)(now-last_t9_ms)>=T9_TIMEOUT_MS)
+        prev_digit=10;
     if(prev_digit==d && call_len) {
         tap=(tap+1)%n; callsign[call_len-1]=g[tap];
     } else if(call_len<MAX_CALL) {
         tap=0; callsign[call_len++]=g[0]; callsign[call_len]=0;
     }
-    prev_digit=d; redraw=true;
+    prev_digit=d; last_t9_ms=now; redraw=true;
 }
 static AppsResult_t key(KEY_Code_t k) {
     if(k==KEY_ACT_EXIT) {
@@ -91,33 +85,31 @@ static AppsResult_t key(KEY_Code_t k) {
     }
     if(k==KEY_ACT_MENU) {
         if(editing) { editing=false; prev_digit=10; message="LISTENING"; }
-        else if(phase==IDLE && !RADIO_Carrier()) begin_tx();
+        else if(phase==IDLE&&!RADIO_Carrier()) begin_tx();
         redraw=true; return APPS_STAY;
     }
-    if(k==KEY_ACT_UP && delay_ms<3000) { delay_ms+=1000; redraw=true; }
-    if(k==KEY_ACT_DOWN && delay_ms>1000) { delay_ms-=1000; redraw=true; }
-    /* Raw digit key constants should be checked against your firmware.
-       If the compiler reports missing KEY_0..KEY_9, consult keys.h. */
+    if(k==KEY_ACT_UP&&delay_ms<3000) { delay_ms+=1000; redraw=true; }
+    if(k==KEY_ACT_DOWN&&delay_ms>1000) { delay_ms-=1000; redraw=true; }
     if(editing) {
-        if(k==KEY_0) digit(0);
-        else if(k==KEY_1) digit(1);
-        else if(k==KEY_2) digit(2);
-        else if(k==KEY_3) digit(3);
-        else if(k==KEY_4) digit(4);
-        else if(k==KEY_5) digit(5);
-        else if(k==KEY_6) digit(6);
-        else if(k==KEY_7) digit(7);
-        else if(k==KEY_8) digit(8);
-        else if(k==KEY_9) digit(9);
+        if(k==KEY_0) digit(0); else if(k==KEY_1) digit(1);
+        else if(k==KEY_2) digit(2); else if(k==KEY_3) digit(3);
+        else if(k==KEY_4) digit(4); else if(k==KEY_5) digit(5);
+        else if(k==KEY_6) digit(6); else if(k==KEY_7) digit(7);
+        else if(k==KEY_8) digit(8); else if(k==KEY_9) digit(9);
     }
     return APPS_STAY;
 }
 static AppsResult_t tick(bool full) {
     uint32_t now=gAppsUptimeMs;
     bool rx=RADIO_Carrier();
+    if(editing && prev_digit!=10 &&
+       (uint32_t)(now-last_t9_ms)>=T9_TIMEOUT_MS) {
+        prev_digit=10; /* Next same-key press inserts a new character. */
+        redraw=true;
+    }
     if(!editing) switch(phase) {
     case IDLE:
-        if(rx && RADIO_State()!=RADIO_TX) { phase=RX_STARTED; call_start=now; message="RECEIVING"; redraw=true; }
+        if(rx&&RADIO_State()!=RADIO_TX) { phase=RX_STARTED; call_start=now; message="RECEIVING"; redraw=true; }
         break;
     case RX_STARTED:
         if(!rx) {
@@ -138,13 +130,12 @@ static AppsResult_t tick(bool full) {
         if(RADIO_State()!=RADIO_TX) listen("TX INTERRUPTED");
         else {
             const char *code=code_for(callsign[char_pos]);
-            if(tone_on && now-stamp>=((code[element_pos]=='-')?3u*DOT_MS:DOT_MS)) {
+            if(tone_on&&now-stamp>=((code[element_pos]=='-')?3u*DOT_MS:DOT_MS)) {
                 tone(false); stamp=now;
-            } else if(!tone_on && now-stamp>=DOT_MS) {
+            } else if(!tone_on&&now-stamp>=DOT_MS) {
                 ++element_pos;
                 if(code[element_pos]) next_element(now);
-                else if(now-stamp>=DOT_MS) {
-                    /* Character spacing is handled in the next tick path. */
+                else {
                     ++char_pos; element_pos=0;
                     if(char_pos>=call_len) listen("SENT - LISTENING");
                     else { phase=TX_LEAD; stamp=now; }
@@ -153,14 +144,14 @@ static AppsResult_t tick(bool full) {
         }
         break;
     }
-    if(full || redraw) {
+    if(full||redraw) {
         char label[22]; char *p=Put(label,"DELAY ");
         p=PutInt(p,delay_ms/1000); Put(p," SEC");
-        Clear("BEEP REPLY", "1.8");
+        Clear("BEEP REPLY", "1.8 T9 AUTO");
         Print(2,message,COLOR_TEXT);
         Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
         Print(4,label,COLOR_INFO);
-        Print(5,editing?"T9: PRESS DIGITS":"RX MONITOR ACTIVE",COLOR_INFO);
+        Print(5,editing?"T9: 1S AUTO NEXT":"RX MONITOR ACTIVE",COLOR_INFO);
         Print(6,"UP/DN: 1-3 SEC",COLOR_DIM);
         Print(7,"MENU: SAVE / TEST",COLOR_WARN);
         Print(8,"EXIT: BACK / LEAVE",COLOR_DIM);
