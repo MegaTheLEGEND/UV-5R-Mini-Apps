@@ -4,7 +4,7 @@
  * Headphones or a speaker (A2DP, a system built with ENABLE_BT_CLASSIC): the system gives the controller and standard HCI
  * (BT_HciSend); the host side is here: btc.c (HCI and pairing), a2dp.c (L2CAP and AVDTP), sbc.c (the SBC encoder). The
  * screen is a phone's: the paired devices, "pair new device", and what to play. A paired device is called again when the
- * app opens or the link drops. tests/a2dp_host.py runs the sound path against a pretend sink on the PC. */
+ * radio is switched on (CONNECT ON BOOT) or the link drops. tests/a2dp_host.py runs the sound path against a pretend sink on the PC. */
 #include "app/userapp.h"
 #include "bt/bt.h"
 #include "driver/wire.h"
@@ -29,7 +29,7 @@ static uint8_t  s_ndev, s_sel;
 static bool     s_looking;
 
 /* the paired devices, last used first, and the choices: kept in the app's storage */
-#define NPAIR 4u
+#define NPAIR 3u
 typedef struct { uint8_t addr[6]; uint8_t key[16]; char name[18]; } Pair_t;
 typedef struct { uint8_t n, src; uint16_t fm10; uint8_t rate, spare; Pair_t d[NPAIR]; } Cfg_t;   /* fm10: the FM station in 100 kHz */
 _Static_assert(sizeof(Cfg_t) <= 256, "what an app can keep");
@@ -242,7 +242,7 @@ static void enter(void)
 	BTC_Start();
 	BTC_Pairable(true);                  /* a PC or phone can pair from its side too */
 	cfg_load();
-	if (W->cfg.n) {                      /* as a phone does: the last one, at once */
+	if (W->cfg.n && (APP_AtBoot(-1) & 2)) {   /* at power-on only: the last one; opening the app connects nothing */
 		Dev_t d;
 
 		from_pair(&d, &W->cfg.d[0]);
@@ -792,7 +792,7 @@ static void search_close(void)
 
 /* the lines of the home screen that can be picked: the paired devices, pair new, the sound, the station */
 static bool has_station(void) { return W->cfg.src == SRC_FM; }
-static unsigned rows(void) { return W->cfg.n + 4u + has_station(); }   /* pair, sound, [station], bitrate, phone */
+static unsigned rows(void) { return W->cfg.n + 5u + has_station(); }   /* pair, sound, [station], bitrate, phone, boot */
 
 static void phone_toggle(void)
 {
@@ -878,10 +878,12 @@ static AppsResult_t key(KEY_Code_t k)
 			search();
 		else if (s_row == W->cfg.n + 1u)
 			source_set((W->cfg.src + 1u) % SRC_COUNT);
-		else if (s_row == rows() - 2u)
+		else if (s_row == rows() - 3u)
 			rate_set((W->cfg.rate + 1u) % RATES);
-		else if (s_row == rows() - 1u)
+		else if (s_row == rows() - 2u)
 			phone_toggle();
+		else if (s_row == rows() - 1u)
+			(void)APP_AtBoot(!(APP_AtBoot(-1) & 1));
 		else
 			s_view = V_TUNE;
 	}
@@ -961,9 +963,11 @@ static void draw_home(void)
 		line(row++, l, COLOR_TEXT, s_row == n + 2u);
 	}
 	two(l, "BITRATE", RATE_NAME[W->cfg.rate]);
-	line(row++, l, COLOR_TEXT, s_row == rows() - 2u);
+	line(row++, l, COLOR_TEXT, s_row == rows() - 3u);
 	two(l, "TO PHONE", !AUDIO_On() ? "OFF" : BT_IsConnected() ? "SENDING" : "NO PHONE");
-	line(row++, l, AUDIO_On() ? COLOR_INFO : COLOR_TEXT, s_row == rows() - 1u);
+	line(row++, l, AUDIO_On() ? COLOR_INFO : COLOR_TEXT, s_row == rows() - 2u);
+	two(l, "CONNECT ON BOOT", APP_AtBoot(-1) & 1 ? "ON" : "OFF");
+	line(row++, l, COLOR_TEXT, s_row == rows() - 1u);
 	while (row < 9u)
 		line(row++, "", COLOR_TEXT, false);
 	line(9, s_row >= n ? "MENU: SELECT" : s_want && is_cur(W->cfg.d[s_row].addr) ? "MENU:DISCONNECT *:DEL" : "MENU: CONNECT  *: DEL", COLOR_DIM, false);
