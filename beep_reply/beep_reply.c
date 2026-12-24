@@ -1,5 +1,6 @@
-/* BEEP REPLY v1.9: T9 auto-advance after 1000 ms.
+/* BEEP REPLY v1.8: T9 auto-advance after 1000 ms.
  * Experimental RF app; test with a dummy load.
+ * Vibe coded by Rostislav Persion 2026
  */
 #include "app/userapp.h"
 #define APP_VERSION "1.8"
