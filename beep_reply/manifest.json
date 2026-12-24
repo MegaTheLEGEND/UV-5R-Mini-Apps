@@ -1,11 +1,11 @@
 {
   "name": "BEEP REPLY",
   "title": "BEEP REPLY",
-  "version": "1.7",
+  "version": "1.8",
   "system": "1.0.12",
   "author": "@rpersion",
   "category": "Tools",
-  "description": "Responds with a tone after a TX.",
+  "description": "Responds with a call sign in morse code after a TX.",
   "source": "beep_reply.c",
   "picture": "beep_reply.png",
   "warning": "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
