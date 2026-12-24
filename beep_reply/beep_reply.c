@@ -1,183 +1,171 @@
-/* BEEP REPLY v1.7 - Open UV-5R Mini custom app
- * RF transmit attempt using the same RADIO_StartTx/RADIO_TxTone path
- * as the TONECALL application. Not yet verified on hardware.
- * Re-arms immediately after TX ends; no post-reply cooldown.
- * MENU: manual transmit test; UP/DOWN: 100 ms delay increments.
- * Uses selected VFO frequency. Normal firmware TX offset/channel
- * rules still apply; set SHIFT OFF for simplex RX=TX.
- * Transmit only on frequencies where permitted and identify as required.
- * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
+/* BEEP REPLY 3 v2.0 - adapted from user's BEEP REPLY v1.6.
+ * Morse reply over RF, not a local speaker beep.
+ * WARNING: experimental; test into a dummy load only.
+ * VIBE CODED BY ROSTISLAV PERSION 2026
  */
  
 #include "app/userapp.h"
-#define APP_VERSION "1.7"
-#define APP_WARN "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
-#define DELAY_MIN 100u
-#define DELAY_MAX 5000u
-#define DELAY_STEP 100u
-#define TX_LEAD 150u
-#define TONE_MS 1000u
+#define APP_VERSION "1.8"
+#define DOT_MS 100u
+#define RF_TONE_2100 20u
 #define RX_MIN_MS 150u
-#define RF_TONE_2100 20u /* Closest documented RF TX preset to 2000 Hz. */
+#define MAX_CALL 12u
 
-typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD_IN, TX_TONE } Phase;
+typedef enum { IDLE, RX_STARTED, WAIT_REPLY, TX_LEAD, TX_MORSE } Phase;
 static Phase phase;
-static uint32_t stamp;
-static uint32_t call_start;
+static uint32_t stamp, call_start;
 static uint16_t delay_ms;
-static bool redraw;
+static bool redraw, editing, tone_on;
 static const char *message;
-
-static void detach_tx(void)
-{
-    if (phase == TX_TONE)
-        (void)RADIO_TxTone(RF_TONE_2100, false);
-    if (phase == TX_TONE || phase == TX_LEAD_IN)
-        RADIO_EndTx();
+static char callsign[MAX_CALL+1];
+static unsigned call_len, prev_digit, tap, char_pos, element_pos;
+static const char *groups[10] = {"0","1","ABC2","DEF3","GHI4","JKL5","MNO6","PQRS7","TUV8","WXYZ9"};
+static const char *morse[36] = {
+ ".-","-...","-.-.","-..",".","..-.","--.","....","..",".---",
+ "-.-",".-..","--","-.","---",".--.","--.-",".-.","...","-",
+ "..-","...-",".--","-..-","-.--","--..",
+ "-----",".----","..---","...--","....-",".....","-....","--...","---..","----."
+};
+static const char *code_for(char c) {
+    if(c>='A' && c<='Z') return morse[c-'A'];
+    if(c>='0' && c<='9') return morse[26+c-'0'];
+    return "";
 }
-
-static void finish_tx(const char *reason)
-{
-    detach_tx();
-    phase = IDLE;
-    message = reason;
-    redraw = true;
+static void tone(bool on) {
+    if(tone_on != on) { (void)RADIO_TxTone(RF_TONE_2100,on); tone_on=on; }
 }
-
-static void begin_tx(void)
-{
-    /* The normal firmware TX path respects TX locks and calibration. */
-    if (RADIO_State() == RADIO_TX) {
-        message = "RADIO ALREADY TX";
-        phase = IDLE;
-    } else if (!APP_TuneFreq(APP_Vfo()->freq)) {
-        message = "TUNE REFUSED";
-        phase = IDLE;
-    } else if (RADIO_StartTx()) {
-        phase = TX_LEAD_IN;
-        stamp = gAppsUptimeMs;
-        message = "TX KEYED";
-    } else {
-        const char *why = RADIO_TxRefusal();
-        message = why ? why : "TX REFUSED";
-        phase = IDLE;
+static void stop_tx(void) {
+    tone(false);
+    if(phase==TX_LEAD || phase==TX_MORSE) RADIO_EndTx();
+}
+static void listen(const char *msg) {
+    stop_tx(); phase=IDLE; message=msg; redraw=true;
+}
+static void next_element(uint32_t now) {
+    const char *code;
+    while(char_pos<call_len) {
+        code=code_for(callsign[char_pos]);
+        if(code[element_pos]) {
+            tone(true);
+            stamp=now;
+            return;
+        }
+        ++char_pos; element_pos=0;
     }
-    redraw = true;
+    listen("SENT - LISTENING");
 }
-
-static void enter(void)
-{
-    delay_ms = 500;
-    phase = IDLE;
-    stamp = call_start = 0;
-    message = "LISTENING";
-    redraw = true;
-}
-
-static void leave(void)
-{
-    detach_tx();
-}
-
-static AppsResult_t key(KEY_Code_t k)
-{
-    if (k == KEY_ACT_EXIT) {
-        detach_tx();
-        return APPS_EXIT;
+static void begin_tx(void) {
+    if(!call_len || RADIO_Carrier()) { phase=IDLE; message="NO CALL / BUSY"; redraw=true; return; }
+    if(RADIO_State()==RADIO_TX || !APP_TuneFreq(APP_Vfo()->freq)) {
+        phase=IDLE; message="TX NOT READY"; redraw=true; return;
     }
-    if (k == KEY_ACT_UP && delay_ms < DELAY_MAX) {
-        delay_ms += DELAY_STEP;
-        if (phase == WAIT_REPLY) stamp = gAppsUptimeMs;
-        redraw = true;
-    } else if (k == KEY_ACT_DOWN && delay_ms > DELAY_MIN) {
-        delay_ms -= DELAY_STEP;
-        if (phase == WAIT_REPLY) stamp = gAppsUptimeMs;
-        redraw = true;
-    } else if (k == KEY_ACT_MENU &&
-               (phase == IDLE || phase == WAIT_REPLY)) {
-        /* A deliberate test, not a local speaker beep. */
-        if (!RADIO_Carrier()) begin_tx();
+    if(!RADIO_StartTx()) {
+        phase=IDLE; message="TX REFUSED"; redraw=true; return;
+    }
+    tone_on=false; char_pos=0; element_pos=0;
+    phase=TX_LEAD; stamp=gAppsUptimeMs;
+    message="TX CALLSIGN"; redraw=true;
+}
+static void enter(void) {
+    unsigned i;
+    for(i=0;i<=MAX_CALL;++i) callsign[i]=0;
+    call_len=0; prev_digit=10; tap=0;
+    delay_ms=1000; phase=IDLE; stamp=call_start=0;
+    editing=true; tone_on=false; message="ENTER CALLSIGN"; redraw=true;
+}
+static void leave(void) { stop_tx(); }
+static void digit(unsigned d) {
+    unsigned n=0; const char *g=groups[d];
+    while(g[n]) ++n;
+    if(prev_digit==d && call_len) {
+        tap=(tap+1)%n; callsign[call_len-1]=g[tap];
+    } else if(call_len<MAX_CALL) {
+        tap=0; callsign[call_len++]=g[0]; callsign[call_len]=0;
+    }
+    prev_digit=d; redraw=true;
+}
+static AppsResult_t key(KEY_Code_t k) {
+    if(k==KEY_ACT_EXIT) {
+        if(editing) { editing=false; message="LISTENING"; redraw=true; return APPS_STAY; }
+        stop_tx(); return APPS_EXIT;
+    }
+    if(k==KEY_ACT_MENU) {
+        if(editing) { editing=false; prev_digit=10; message="LISTENING"; }
+        else if(phase==IDLE && !RADIO_Carrier()) begin_tx();
+        redraw=true; return APPS_STAY;
+    }
+    if(k==KEY_ACT_UP && delay_ms<3000) { delay_ms+=1000; redraw=true; }
+    if(k==KEY_ACT_DOWN && delay_ms>1000) { delay_ms-=1000; redraw=true; }
+    /* Raw digit key constants should be checked against your firmware.
+       If the compiler reports missing KEY_0..KEY_9, consult keys.h. */
+    if(editing) {
+        if(k==KEY_0) digit(0);
+        else if(k==KEY_1) digit(1);
+        else if(k==KEY_2) digit(2);
+        else if(k==KEY_3) digit(3);
+        else if(k==KEY_4) digit(4);
+        else if(k==KEY_5) digit(5);
+        else if(k==KEY_6) digit(6);
+        else if(k==KEY_7) digit(7);
+        else if(k==KEY_8) digit(8);
+        else if(k==KEY_9) digit(9);
     }
     return APPS_STAY;
 }
-
-static AppsResult_t tick(bool full)
-{
-    uint32_t now = gAppsUptimeMs;
-    bool rx = RADIO_Carrier();
-    switch (phase) {
+static AppsResult_t tick(bool full) {
+    uint32_t now=gAppsUptimeMs;
+    bool rx=RADIO_Carrier();
+    if(!editing) switch(phase) {
     case IDLE:
-        if (rx && RADIO_State() != RADIO_TX) {
-            call_start = now;
-            phase = RX_STARTED;
-            message = "RECEIVING";
-            redraw = true;
-        }
+        if(rx && RADIO_State()!=RADIO_TX) { phase=RX_STARTED; call_start=now; message="RECEIVING"; redraw=true; }
         break;
     case RX_STARTED:
-        if (!rx) {
-            if ((uint32_t)(now - call_start) >= RX_MIN_MS) {
-                phase = WAIT_REPLY;
-                stamp = now;
-                message = "REPLY PENDING";
-            } else {
-                phase = IDLE;
-                message = "LISTENING";
-            }
-            redraw = true;
+        if(!rx) {
+            if(now-call_start>=RX_MIN_MS) { phase=WAIT_REPLY; stamp=now; message="REPLY PENDING"; }
+            else { phase=IDLE; message="LISTENING"; }
+            redraw=true;
         }
         break;
     case WAIT_REPLY:
-        if (rx) {
-            phase = RX_STARTED;
-            call_start = now;
-            message = "RECEIVING";
-            redraw = true;
-        } else if ((uint32_t)(now - stamp) >= delay_ms) {
-            begin_tx();
-        }
+        if(rx) { phase=RX_STARTED; call_start=now; message="RECEIVING"; redraw=true; }
+        else if(now-stamp>=delay_ms) begin_tx();
         break;
-    case TX_LEAD_IN:
-        if (RADIO_State() != RADIO_TX) {
-            finish_tx("TX DROPPED");
-        } else if ((uint32_t)(now - stamp) >= TX_LEAD) {
-            /* True RF tone API instead of RADIO_Beep (speaker only). */
-            (void)RADIO_TxTone(RF_TONE_2100, true);
-            phase = TX_TONE;
-            stamp = now;
-            message = "TX TONE ACTIVE";
-            redraw = true;
-        }
+    case TX_LEAD:
+        if(RADIO_State()!=RADIO_TX) listen("TX DROPPED");
+        else if(now-stamp>=150u) { phase=TX_MORSE; next_element(now); }
         break;
-    case TX_TONE:
-        if (RADIO_State() != RADIO_TX)
-            finish_tx("TX INTERRUPTED");
-        else if ((uint32_t)(now - stamp) >= TONE_MS)
-            finish_tx("LISTENING");
+    case TX_MORSE:
+        if(RADIO_State()!=RADIO_TX) listen("TX INTERRUPTED");
+        else {
+            const char *code=code_for(callsign[char_pos]);
+            if(tone_on && now-stamp>=((code[element_pos]=='-')?3u*DOT_MS:DOT_MS)) {
+                tone(false); stamp=now;
+            } else if(!tone_on && now-stamp>=DOT_MS) {
+                ++element_pos;
+                if(code[element_pos]) next_element(now);
+                else if(now-stamp>=DOT_MS) {
+                    /* Character spacing is handled in the next tick path. */
+                    ++char_pos; element_pos=0;
+                    if(char_pos>=call_len) listen("SENT - LISTENING");
+                    else { phase=TX_LEAD; stamp=now; }
+                }
+            }
+        }
         break;
     }
-    if (full || redraw) {
-        char label[22];
-        char freq[12];
-        APPS_FormatMhz(freq, APP_Vfo()->freq);
-        char *out = Put(label, "DELAY ");
-        out = PutInt(out, delay_ms);
-        Put(out, " MS");
-        Clear("BEEP REPLY", "1.7");
-        Print(2, message, COLOR_TEXT);
-        Print(3, freq, COLOR_ACCENT);
-        Print(4, label, COLOR_INFO);
-        Print(5, "UP/DN: SET DELAY", COLOR_DIM);
-        Print(6, "TX TONE 2100 HZ", COLOR_INFO);
-        Print(7, "FOR 1 SECOND", COLOR_INFO);
-        Print(8, "MENU: TEST RF TX", COLOR_WARN);
-        Print(9, "EXIT: STOP", COLOR_DIM);
-        redraw = false;
+    if(full || redraw) {
+        char label[22]; char *p=Put(label,"DELAY ");
+        p=PutInt(p,delay_ms/1000); Put(p," SEC");
+        Clear("BEEP REPLY", "1.8");
+        Print(2,message,COLOR_TEXT);
+        Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
+        Print(4,label,COLOR_INFO);
+        Print(5,editing?"T9: PRESS DIGITS":"RX MONITOR ACTIVE",COLOR_INFO);
+        Print(6,"UP/DN: 1-3 SEC",COLOR_DIM);
+        Print(7,"MENU: SAVE / TEST",COLOR_WARN);
+        Print(8,"EXIT: BACK / LEAVE",COLOR_DIM);
+        redraw=false;
     }
     return APPS_STAY;
 }
-USER_APP("BEEP REPLY", enter, key, tick, leave,
-         "UP/DN  DELAY +/-100MS\n"
-         "MENU  MANUAL TX TEST\n"
-         "EXIT  STOP AND LEAVE");
-
+USER_APP("BEEP REPLY",enter,key,tick,leave,"MENU SAVE / TEST\nUP/DN DELAY\nEXIT LEAVE");
