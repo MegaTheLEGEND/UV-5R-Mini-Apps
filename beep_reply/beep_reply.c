@@ -1,9 +1,9 @@
-/* BEEP REPLY v1.8: T9 auto-advance after 1000 ms.
+/* BEEP REPLY v1.9: T9 auto-advance after 1000 ms.
  * Experimental RF app; test with a dummy load.
  * Vibe coded by Rostislav Persion 2026
  */
 #include "app/userapp.h"
-#define APP_VERSION "1.8"
+#define APP_VERSION "1.9"
 #define DOT_MS 100u
 #define RF_TONE_2100 20u
 #define RX_MIN_MS 150u
@@ -168,7 +168,7 @@ static AppsResult_t tick(bool full) {
         APPS_FormatMhz(freq, shown_freq);
         char *p=Put(label,"DELAY ");
         p=PutInt(p,delay_ms/1000); Put(p," SEC");
-        Clear("BEEP REPLY", "1.8 MONITOR");
+        Clear("BEEP REPLY", "1.9 MONITOR");
         Print(2,message,COLOR_TEXT);
         Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
         Print(4,freq,COLOR_ACCENT);
