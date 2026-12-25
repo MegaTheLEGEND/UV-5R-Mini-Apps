@@ -1,7 +1,7 @@
 /* Open-UV5R-Mini: AUDIO LINK. What the radio hears, to a phone or to Bluetooth headphones.
  * Phone: the system does the work (app/audiolink.h), the Remote page plays it; the TO PHONE row switches it, and it goes on
  * by itself after the app is left.
- * Headphones or a speaker (A2DP, a system built with ENABLE_BT_CLASSIC): the system gives the controller and standard HCI
+ * Headphones or a speaker (A2DP, a system built with ENABLE_BT_CLASSIC; without it the app has only TO PHONE): the system gives the controller and standard HCI
  * (BT_HciSend); the host side is here: btc.c (HCI and pairing), a2dp.c (L2CAP and AVDTP), sbc.c (the SBC encoder). The
  * screen is a phone's: the paired devices, "pair new device", and what to play. A paired device is called again when the
  * radio is switched on (CONNECT ON BOOT) or the link drops. tests/a2dp_host.py runs the sound path against a pretend sink on the PC. */
@@ -18,7 +18,7 @@
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
-#define APP_WARN    "Experimental. Needs a system with classic Bluetooth."
+#define APP_WARN    "Experimental. Headphones need a system with classic Bluetooth."
 
 #define RING 1024u                       /* a power of two */
 
@@ -77,6 +77,7 @@ static void drain(void);
 static void radio_src(bool on);
 static void pump(void);
 static bool     s_on, s_redraw, s_in_drain;
+static bool     s_classic;               /* the system has classic Bluetooth: without it only TO PHONE is here */
 static uint32_t s_nev, s_ncmd, s_t;
 static int      s_rc;
 static uint8_t  s_hist[16], s_hn;
@@ -212,6 +213,9 @@ static void enter(void)
 	s_view = V_HOME;
 	s_drawn = s_row = 0;
 	s_redraw = true;
+	s_classic = (BT_Caps() & BT_CAP_CLASSIC) != 0;
+	if (!s_classic)                      /* and BT_Raw is not to be called: it would take the phone's link */
+		return;
 	if (gBtRaw.acl)
 		return;
 	W = &s_work;
@@ -817,6 +821,11 @@ static void forget(unsigned at)
 static AppsResult_t key(KEY_Code_t k)
 {
 	s_redraw = true;
+	if (!s_classic) {
+		if (k == KEY_MENU)
+			phone_toggle();
+		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
+	}
 	if (!s_on)
 		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
 	if (s_view == V_PAIR) {
@@ -995,8 +1004,35 @@ static void draw_pair(void)
 	line(9, "MENU: PAIR  *: AGAIN", COLOR_DIM, false);
 }
 
+/* the screen of a system built without classic Bluetooth */
+static void draw_phone(void)
+{
+	char l[24];
+
+	line(0, "BLUETOOTH HEADPHONES", COLOR_WARN, false);
+	line(1, "UNAVAILABLE: SYSTEM", COLOR_WARN, false);
+	line(2, "HAS NO CLASSIC BT", COLOR_WARN, false);
+	two(l, "TO PHONE", !AUDIO_On() ? "OFF" : BT_IsConnected() ? "SENDING" : "NO PHONE");
+	line(4, l, AUDIO_On() ? COLOR_INFO : COLOR_TEXT, true);
+	line(6, "PRESS LISTEN ON THE", COLOR_DIM, false);
+	line(7, "REMOTE PAGE", COLOR_DIM, false);
+	line(9, "MENU: ON/OFF", COLOR_DIM, false);
+}
+
 static AppsResult_t tick(bool full)
 {
+	if (!s_classic) {
+		static uint32_t t;
+
+		if (full || s_redraw || SYSTEM_Ms() - t > 1000u) {   /* the phone comes and goes */
+			if (full)
+				Clear("AUDIO LINK", "");
+			draw_phone();
+			s_redraw = false;
+			t = SYSTEM_Ms();
+		}
+		return APPS_STAY;
+	}
 	pump();
 	if (W && s_on)
 		source_tick();

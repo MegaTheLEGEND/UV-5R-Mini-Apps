@@ -3,7 +3,7 @@
   "title": "Audio link",
   "version": "2.0",
   "category": "Bluetooth",
-  "description": "What the radio hears, to your phone (press Listen on the Remote page) or to Bluetooth headphones or a speaker. Pair headphones from the list; it keeps playing while you use the radio. CONNECT ON BOOT connects the last device when the radio is switched on. Needs a system built with classic Bluetooth. Analog sound needs the receive-audio wire. Experimental.",
+  "description": "What the radio hears, to your phone (press Listen on the Remote page) or to Bluetooth headphones or a speaker. Pair headphones from the list; it keeps playing while you use the radio. CONNECT ON BOOT connects the last device when the radio is switched on. Headphones need a system built with classic Bluetooth; sending to a phone works without it. Analog sound needs the receive-audio wire. Experimental.",
   "system": "1.0.27",
   "needs": "AUDIO_On",
   "news": "New: Bluetooth headphones and speakers",
@@ -20,5 +20,5 @@
     "btc.h",
     "spp.h"
   ],
-  "warning": "Experimental. Needs a system with classic Bluetooth. Headphones are little tested."
+  "warning": "Experimental. Headphones need a system with classic Bluetooth and are little tested."
 }
