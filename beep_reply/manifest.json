@@ -8,5 +8,5 @@
   "description": "Responds with a call sign in morse code after a TX.",
   "source": "beep_reply.c",
   "picture": "beep_reply.png",
-  "warning": "Experimental. Not tried on a radio. It transmits a tone on the current frequency after any signal it receives."
+  "warning": "Experimental. Not tried on a radio. It transmits a call sign in Morse code after any signal it receives."
 }
