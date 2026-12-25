@@ -6,11 +6,14 @@
 #define N30      18u                 // blocks in a VIS bit
 #define VIS_BACK 162u                // blocks from the end of the start bit to the end of the stop bit
 #define Q_PULSE  90u                 // of 255: a pulse when nothing is known yet
+#define M_PULSE  4u                  // and its size, a block: about 4 of the converter's steps, a signal has about 130. Below it is silence
 #define Q_TRACK  38u                 // where one is expected; noise alone has 4 on average
 #define Q_TRACK9 64u                 // the same of a 9 ms pulse: noise has 9
 #define Q_FIRST9 30u                 // and of the first one after a header, whose time lost samples can move by 4 ms
 #define Q_WHOLE9 200u                // below, a 9 ms pulse is noisy or has lost samples
-#define Q_VIS    60u                 // samples lost with Bluetooth take it below 100
+#define Q_VIS    20u                 // of the start and stop bits: samples lost with Bluetooth take it below 60, the code has to be right too
+#define VIS_SUM  1300                // of 8 * 256: how well the bits fit a mode's code
+#define VIS_WEAK 40                  // of 256: one bit may be wrong, if it is this unsure. Other modes' codes differ in two
 #define K_MAX    20                  // pulses the timing is a mean of, about
 #define K_MAX9   32                  // the same of 9 ms pulses
 #define K_SURE   16                  // 9 ms pulses after which the timing is trusted over a long loss
@@ -378,7 +381,7 @@ static bool alone(Sstv_t *s, unsigned kind, unsigned w, uint32_t now)   // a syn
 	u->e += s->he[w];
 	u->e -= s->he[o];
 	m = (uint16_t)size(u->s, 3);
-	q = share(m * 8u, n, u->e);
+	q = m < n * M_PULSE ? 0 : share(m * 8u, n, u->e);
 	if (s->m)
 		u->hot = 0;
 	else if (q >= Q_PULSE || u->hot) {
@@ -405,27 +408,47 @@ static bool alone(Sstv_t *s, unsigned kind, unsigned w, uint32_t now)   // a syn
 	return !kind && q >= Q_PULSE;
 }
 
-static bool vis(const Sstv_t *s, unsigned end, uint8_t *code)   // the bits after the start bit that ends before block `end`
+// The mode whose code the bits after the start bit are, the one that ends before block `end`; 0: none. Each bit is heard in three parts
+// of 10 ms: samples lost inside it turn the phase, which spoils a part and not the bit.
+static const SstvMode_t *vis(const Sstv_t *s, unsigned end)
 {
-	unsigned v = 0, ones = 0;
+	int32_t v[8];                        // 256: surely a one, -256: surely a zero
 
 	for (unsigned b = 0; b < 8u; b++) {
-		SstvC_t lo = { 0, 0 }, hi = { 0, 0 };
-		for (unsigned k = 0; k < N30; k++) {
-			unsigned j = (end + b * N30 + k) % SSTV_HIST;
-			int32_t c = COS6[k % 6u], d = SIN6[k % 6u], r = s->hr[j], i = s->hi[j];
-			lo.re += (r * c - i * d) >> 8;   // 1100 Hz
-			lo.im += (i * c + r * d) >> 8;
-			hi.re += (r * c + i * d) >> 8;   // 1300 Hz
-			hi.im += (i * c - r * d) >> 8;
+		uint64_t one = 0, zero = 0;
+		for (unsigned k = 0; k < N30; ) {
+			SstvC_t lo = { 0, 0 }, hi = { 0, 0 };
+			uint32_t l, h;
+			do {
+				unsigned j = (end + b * N30 + k) % SSTV_HIST;
+				int32_t c = COS6[k % 6u], d = SIN6[k % 6u], r = s->hr[j], i = s->hi[j];
+				lo.re += (r * c - i * d) >> 8;   // 1100 Hz
+				lo.im += (i * c + r * d) >> 8;
+				hi.re += (r * c + i * d) >> 8;   // 1300 Hz
+				hi.im += (i * c - r * d) >> 8;
+			} while (++k % 6u);
+			l = size(lo, 4);
+			h = size(hi, 4);
+			one += (uint64_t)l * l;
+			zero += (uint64_t)h * h;
 		}
-		if (size(lo, 4) > size(hi, 4)) {
-			v |= 1u << b;
-			ones++;
-		}
+		v[b] = one + zero ? (int32_t)(((int64_t)one - (int64_t)zero) * 256 / (int64_t)(one + zero)) : 0;
 	}
-	*code = (uint8_t)(v & 127u);
-	return !(ones & 1u);
+	for (unsigned m = 0; m < NMODES; m++) {
+		unsigned wrong = 0, ones = 0;
+		int32_t sum = 0;
+		for (unsigned b = 0; b < 8u; b++) {
+			unsigned bit = b < 7u ? MODES[m].vis >> b & 1u : ones & 1u;   // the last one makes them even
+			int32_t x = bit ? v[b] : -v[b];
+			ones += bit;
+			sum += x;
+			if (x < 0)
+				wrong += x < -VIS_WEAK ? 2u : 1u;
+		}
+		if (sum >= VIS_SUM && wrong < 2u)
+			return &MODES[m];
+	}
+	return 0;
 }
 
 static void block(Sstv_t *s, uint32_t now)       // 1.667 ms more of 1200 Hz
@@ -462,18 +485,15 @@ static void block(Sstv_t *s, uint32_t now)       // 1.667 ms more of 1200 Hz
 		s->v_wait = 1;
 	} else if (s->v_wait && ++s->v_wait > 2u) {
 		unsigned pk = (st + SSTV_HIST - 2u) % SSTV_HIST;
-		uint8_t code;
+		const SstvMode_t *m = vis(s, pk + 1u);
 		s->v_wait = 0;
 		s->v_pk = 0;
-		if (vis(s, pk + 1u, &code))
-			for (unsigned m = 0; m < NMODES; m++)
-				if (MODES[m].vis == code) {
-					int32_t d = lean(s->hs[(pk + SSTV_HIST - 1u) % SSTV_HIST], s->hs[pk], s->hs[(pk + 1u) % SSTV_HIST], N30);
-					begin(s, &MODES[m], now - 2u * BLK * ONE + (uint32_t)d, steps(MODES[m].period), 0);
-					s->first = 1;
-					s->v_skip = 255;     // 425 ms: the stop bit and the first pulse look like the header again
-					break;
-				}
+		if (m) {
+			int32_t d = lean(s->hs[(pk + SSTV_HIST - 1u) % SSTV_HIST], s->hs[pk], s->hs[(pk + 1u) % SSTV_HIST], N30);
+			begin(s, m, now - 2u * BLK * ONE + (uint32_t)d, steps(m->period), 0);
+			s->first = 1;
+			s->v_skip = 255;             // 425 ms: the stop bit and the first pulse look like the header again
+		}
 	}
 }
 
