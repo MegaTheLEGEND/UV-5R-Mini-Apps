@@ -20,7 +20,7 @@
 #include "sstv_ble.h"
 #include "sstv_link.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples

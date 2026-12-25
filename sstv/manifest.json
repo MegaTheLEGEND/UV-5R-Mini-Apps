@@ -1,7 +1,7 @@
 {
   "name": "SSTV",
   "title": "SSTV",
-  "version": "1.0",
+  "version": "1.1",
   "author": "@ok1cdj",
   "category": "Digital",
   "system": "1.0.22",
@@ -11,5 +11,5 @@
   "mod": "the receive-audio wire to PC6, soldered inside the radio (docs/RX-WIRE.md of the firmware); without it nothing is received",
   "modTried": "OK1CDJ on one NRFB radio, 2026-12-24",
   "warning": "Beta. Tried on one radio with a signal from an IC-705, not yet on a pass of the ISS.",
-  "news": "The first public version."
+  "news": "Finds the beginning of a picture more reliably with a phone connected."
 }
