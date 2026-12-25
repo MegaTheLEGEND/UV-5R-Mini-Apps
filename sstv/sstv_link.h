@@ -7,7 +7,8 @@
 
 #define SSTV_RGB_W 128u              // format 0: the picture on the radio's display
 #define SSTV_RGB_H 99u               // PD120's, each row the mean of five. Robot 36 has 96, of two and a half
-#define SSTV_PD_W  320u              // format 1
+#define SSTV_PD_W  320u              // format 2, and half of it for the colours
+#define SSTV_PACK_MAX (2u * (SSTV_LINE_MAX - 1u))   // points in a LINE of format 2
 
 // A picture of format 0 can be kept, so that its rows go at the link's pace, also after its end: the brightness of every point and the
 // colours of every fourth.

@@ -12,7 +12,7 @@ void    BLE_Tick(void);
 uint8_t *BLE_Deep(bool deep);            // the queue empty again. Deep: room for 96 frames; else 16, and BLE_KEEP bytes of the RAM for the caller (0: no Bluetooth)
 unsigned BLE_Room(void);                 // frames that fit, some left for STATUS and END
 bool    BLE_Idle(void);                  // all of them are at the phone
-void    BLE_Fast(bool on);               // the interval asked for: 30 ms (320 points) or about 100 ms, which disturbs the wire's samples less
+void    BLE_Fast(bool on);               // the interval asked for: 45 ms (320 points) or about 100 ms, which disturbs the wire's samples less
 bool    BLE_On(void);
 bool    BLE_Linked(void);                // a phone is connected
 bool    BLE_Listening(void);             // and wants the frames
