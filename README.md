@@ -11,6 +11,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | --- | --- | --- |
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
+| [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
@@ -19,18 +20,24 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [DODGE](dodge) | a game | Games |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
 | [LEVEL](level) | signal levels, to compare antennas | Tools |
+| [LOCKEE](lockee) | a radio locked to a few channels (children, a company, an event): channels and PTT only, a PIN for the owner; a home screen | Tools |
+| [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
+| [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
+| [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
 | [PAGER](pager-decoder) | **Experimental: run on a radio, no real page heard yet.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 pages; POCSAG can use the chip's own modem without the wire, FLEX needs the receive-audio wire | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
-| [RNS TNC](rns_tnc) | **Experimental; serial/TX bench-tested, RF link untested.** A KISS TNC for Reticulum: the programming cable in, AFSK out, MTU 224, no AX.25 header | Digital |
+| [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
+| [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
+| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; needs the receive-audio wire | Digital |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
-| [APRS](aprs) | positions, stations heard and messages | Digital |
+| [APRS](aprs) | positions, stations heard and messages; BLE GPS position updates (paired phone) | Digital |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
 | [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
