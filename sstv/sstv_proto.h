@@ -25,7 +25,11 @@
 
 enum { SSTV_T_START = 1, SSTV_T_LINE = 2, SSTV_T_END = 3, SSTV_T_STATUS = 4 };
 enum { SSTV_M_UNKNOWN = 0, SSTV_M_PD120 = 1, SSTV_M_PD180 = 2, SSTV_M_ROBOT36 = 3 };
-enum { SSTV_F_RGB565 = 0, SSTV_F_PD = 1 };           // PD: row is the line pair
+// PD and PACK: row is the line pair. PD: a byte a point; the app sent it up to 1.1. PACK: half a byte a point, and the two colours have
+// half the points. Its LINE is the value before the first point, then two points a byte, the low half first: bits 0 to 2 say how far
+// from the point before (SSTV_STEPS), bit 3 that it is down; the sum stays within 0 to 255. Every LINE can be read without the others.
+enum { SSTV_F_RGB565 = 0, SSTV_F_PD = 1, SSTV_F_PACK = 2 };
+#define SSTV_STEPS { 0, 4, 10, 19, 32, 50, 78, 120 }
 enum { SSTV_P_Y1 = 0, SSTV_P_RY = 1, SSTV_P_BY = 2, SSTV_P_Y2 = 3 };
 enum { SSTV_S_WAIT = 0, SSTV_S_TONE = 1, SSTV_S_IMAGE = 2 };
 #define SSTV_END_LOST    1u                          // the picture ended by losing sync
