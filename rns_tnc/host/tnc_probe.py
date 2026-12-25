@@ -11,6 +11,8 @@
 # Examples:
 #   python3 tnc_probe.py --port /dev/ttyUSB0 --listen-only
 #   python3 tnc_probe.py --port /dev/ttyUSB0 --call N0CALL-1 --repeat 5
+#   python3 tnc_probe.py --port socket://127.0.0.1:5005 --call N0CALL-1
+#     (BLE link: run ble_bridge.py and press 4 until the app shows BLE)
 #
 # STATUS: untested draft (v0.1), part of the RNS TNC proposal (issue #16).
 
@@ -104,7 +106,7 @@ def reader(serial) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="KISS bench probe for the UV-5R Mini RNS TNC app")
-    ap.add_argument("--port", required=True, help="serial port, e.g. /dev/ttyUSB0")
+    ap.add_argument("--port", required=True, help="serial port (e.g. /dev/ttyUSB0) or URL (socket://127.0.0.1:5005)")
     ap.add_argument("--speed", type=int, default=115200)
     ap.add_argument("--txdelay", type=int, default=300, help="ms")
     ap.add_argument("--persistence", type=int, default=63)
@@ -119,8 +121,11 @@ def main() -> int:
     args = ap.parse_args()
 
     import serial as pyserial
-    s = pyserial.Serial(args.port, args.speed, bytesize=8, parity="N",
-                        stopbits=1, timeout=0.1)
+    kw = dict(bytesize=8, parity="N", stopbits=1, timeout=0.1)
+    if "://" in args.port:
+        s = pyserial.serial_for_url(args.port, args.speed, **kw)
+    else:
+        s = pyserial.Serial(args.port, args.speed, **kw)
     print(f"opened {args.port} at {args.speed} 8N1")
 
     t = threading.Thread(target=reader, args=(s,), daemon=True)
