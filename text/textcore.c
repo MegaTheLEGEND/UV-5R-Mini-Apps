@@ -832,3 +832,21 @@ void TC_Leave(TextCore_t *t)
 	}
 	RADIO_Apply();
 }
+
+/* For the mode (text.c): the receiver on the side as it is set, tone and all, and its messages answered. Nothing is drawn: TC_Tick
+ * draws only while it sends a message of ours, and there is none here. */
+void TC_Listen(TextCore_t *t)
+{
+	floor_reset();
+	if (!t->me)
+		t->me = (uint8_t)(1u + TC_Random() % 255u);
+	t->view = V_LIST;
+	t->offset = t->learned = t->proto->modem->offset;
+	rx_arm(t);
+}
+
+void TC_Deaf(void)
+{
+	modem_off();
+	RADIO_Apply();
+}
