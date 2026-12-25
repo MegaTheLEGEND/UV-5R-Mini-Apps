@@ -4,6 +4,7 @@
   "version": "1.0",
   "author": "@ok1cdj",
   "category": "Digital",
+  "system": "1.0.22",
   "description": "Receives SSTV pictures (Robot 36, PD120), as sent by the ISS, and shows them on the display. A [web page](https://uv5r-sstv.ok1cdj.com/) takes them over Bluetooth and keeps them. Keys: V/M ISS 437.550, ISS 145.800, VFO or typed frequency, UP/DOWN tune by 2.5 kHz for the Doppler shift, six digits a frequency in kHz.",
   "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h"],
   "picture": "sstv.png",
