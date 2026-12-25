@@ -24,7 +24,7 @@
 
 #define APP_VERSION "1.7"
 #define APP_AUTHOR  "@michalsiman"
-#define APP_SYSTEM  "1.0.18"
+#define APP_SYSTEM  "1.0.23"
 #define APP_WARN    "Tuning does not make transmitting legal. Amateur bands need a licence."
 
 enum { F_NARROW = 1, F_RX = 2, F_1W = 4, F_5W = 8, F_TSQL = 16 };
