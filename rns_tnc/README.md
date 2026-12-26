@@ -97,16 +97,24 @@ window only when the channel has been quiet, never mid-frame.
   `config-snippet.rns` under the top-level `[interfaces]` section (RNS loads
   it through its official external-interface
   mechanism: `type = UV5RInterface` → that file → its `interface_class`).
-  It declares **MTU 224** (payload + 2 B FCS must fit the radio's RX modem
+  It declares **HW_MTU 224** (payload + 2 B FCS must fit the radio's RX modem
   FIFO, `FSKRX_LEN` = 250 B, with bit-stuffing headroom; RNS's absolute
-  minimum MTU is 219) and `FIXED_MTU = True`, so RNS clamps link/resource
-  traffic to 224 (without it, link requests signal RNS's global MTU 500);
-  plain single-packet traffic is still sized by RNS's global MTU, so only
-  frames up to 224 B fit on the air. It paces its serial writes (≤192 bytes per
-  20 ms; the radio's serial ring is 256 bytes), and uses Reticulum's KISS READY
-  flow control so exactly one frame is in flight. `id_callsign`/`id_interval`
-  send a station ID beacon for ham licensing. On Android, subclass and
-  override `_open_serial()` to plug in `usb-serial-for-android`.
+  minimum MTU is 219) and `FIXED_MTU = True`, so Reticulum's native link MTU
+  discovery negotiates 224 B links and Resource parts (143 B MDU / <=207 B
+  link packets). With `fragment = True` it also accepts upper-layer packets
+  up to the global Reticulum MTU (500 B) and splits every packet above an
+  internal 180 B air-frame budget into `UVF1` fragments, reassembling them at
+  the peer interface before Reticulum sees the packet; this covers 224 B
+  announces, opportunistic LXMF messages and larger link packets while
+  keeping RNS/LXMF/Sideband standard. Both ends must enable `fragment = True`.
+  It paces serial writes at <=48 bytes per 20 ms (the radio's serial ring is
+  256 bytes), uses Reticulum's KISS READY flow control (one frame in flight,
+  re-entrant tx lock because Resource submits from worker threads), and
+  exposes `flow_control_timeout` (default 5 s) and `fragment` in the interface
+  config. `id_callsign`/`id_interval` send a station ID beacon for ham
+  licensing. On Android, subclass and override `_open_serial()` to plug in
+  `usb-serial-for-android`. Detailed bench method, results and limitations
+  are in [`host/BENCHMARKS.md`](host/BENCHMARKS.md).
 * `ble_bridge.py` — PC bridge for the app's BLE option: connects to the radio's
   Nordic UART Service with `bleak` (`pip install bleak`) and exposes it as a
   TCP port (`127.0.0.1:5005`). Pair the PC once first (see "Radio side"),
@@ -224,9 +232,31 @@ Verified so far:
   the host) pass in the emulator (`validation/rns_tnc_emu.mjs`, updated for
   the `CABLE` link title).
 
+* **Two-node RF Reticulum/LXMF bench** (UV-5R Mini radio on
+  `/dev/ttyUSB0` + HackRF One Bell 202 KISS bridge on the same PC):
+  - `UV5RInterface` with `fragment = True` negotiated link MTU 224 and
+    carried SidebandCore encrypted LXMF messages over RF at 432.500 MHz and
+    144.390 MHz. Random-content messages of 16, 64, 200, 250, 300 and 1000 B
+    were delivered complete with matching SHA-256 (300/1000 B use Link +
+    Resource: 3 and 7 parts, respectively; smaller messages use opportunistic
+    packets split by the interface fragment layer).
+  - UHF 432.500 final runs: A(radio)->B(HackRF) 1000 B PASS 67.6 s; B->A
+    1000 B PASS 218.8 s; 300 B both directions PASS; small sizes PASS; see
+    [`host/BENCHMARKS.md`](host/BENCHMARKS.md) for the full table, air-frame
+    counts and bench tuning.
+  - VHF 144.390: B->A 1000 B Link/Resource PASS with matching SHA-256
+    (7 parts, ~125 s) and A->B 300 B Link/Resource PASS with matching SHA-256
+    (3 parts, 184 s final code); the unit's VHF NRFB RX path is
+    noisier/intermittent and needs many more retries than UHF.
+  - Radio RX on NRFB remains intermittent, especially for air frames longer
+    than ~200 B (hence the 180 B fragment budget); Reticulum retries handle
+    losses, and a message/link attempt can fail after its retry budget on a
+    bad RF window.
+
 **Not hardware-tested yet:** NRF (non-B) radios, firmware versions other than
-1.0.26, and a full Reticulum link between two RF nodes on the same amateur
-frequency. The app does not retune: it uses the current VFO, shown on the
+1.0.26, and a link between **two real UV-5R Mini radios** (the peer here was
+the HackRF emulated TNC; both ends of the RF link used the same host
+interface). The app does not retune: it uses the current VFO, shown on the
 screen. TX is gated by the radio's own checks (`RADIO_TxRefusal`/
 `RADIO_StartTx` — band, TX lock, calibration, AM/USB, air band) and waits
 40 ms of cable quiet before each frame; a CHIRP hello ends the serial session
