@@ -3,7 +3,7 @@
   "title": "Theme",
   "version": "1.3",
   "category": "Tools",
-  "description": "Sets the colors of the radio's own screens, the font of the channel name, and the font the menus and settings are drawn in, from the fonts on the Tools page. The built-in apps and apps from the Apps page keep their own colors.",
+  "description": "Sets the colors of the radio's own screens, the font of the channel name, and the font the menus and settings are drawn in, from the fonts on the Radio tab of the web page. The built-in apps and apps from the Apps page keep their own colors.",
   "needs": "SYS_FEATURE_THEME",
   "system": "1.0.25",
   "source": "theme.c",
