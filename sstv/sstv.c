@@ -20,7 +20,7 @@
 #include "sstv_ble.h"
 #include "sstv_link.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples
@@ -113,7 +113,7 @@ void SSTV_OutRow(uint16_t row, const uint8_t *p)
 
 static void decoder(uint8_t id)      // from the start, in the format chosen
 {
-	SSTV_Init(&s_m->rx, s_keep.format == SSTV_F_PD ? SSTV_PD_W : SSTV_RGB_W);
+	SSTV_Init(&s_m->rx, s_keep.format == SSTV_F_PACK ? SSTV_PD_W : SSTV_RGB_W);
 	SSTV_LinkInit(&s_m->link, s_keep.format, id);
 }
 
@@ -208,11 +208,13 @@ static void enter(void)
 	s_light = light && light->size >= offsetof(LightFeature_t, backlight) + sizeof(light->backlight) ? light : 0;
 	s_wipe = true;
 	s_st = st && st->size >= sizeof(StorageFeature_t) ? st : 0;
-	if (!s_st || s_st->load(KEEP_KEY, &s_keep, sizeof s_keep) != sizeof s_keep || s_keep.src >= SRC_N || s_keep.format > SSTV_F_PD
+	if (!s_st || s_st->load(KEEP_KEY, &s_keep, sizeof s_keep) != sizeof s_keep || s_keep.src >= SRC_N || s_keep.format > SSTV_F_PACK
 	    || (s_keep.typed && !typable(s_keep.typed)) || (s_keep.src == SRC_TYPED && !s_keep.typed)) {
 		memset(&s_keep, 0, sizeof s_keep);
 		s_keep.src = SRC_ISS_U;
 	}
+	if (s_keep.format == SSTV_F_PD)      // 320 points, saved by 1.1 or older
+		s_keep.format = SSTV_F_PACK;
 	s_io = io && io->size >= need ? io : 0;
 	s_in = in && in->size >= sizeof(InputFeature_t) && in->claim(INPUT_BIT(KEY_HASH)) ? in : 0;
 	s_m = (Mem_t *)malloc(size);
@@ -271,7 +273,7 @@ static void leave(void)
 /* ------------------------------------------------------------------ keys */
 static void format(void)
 {
-	s_keep.format = s_keep.format == SSTV_F_PD ? SSTV_F_RGB565 : SSTV_F_PD;
+	s_keep.format = s_keep.format == SSTV_F_PACK ? SSTV_F_RGB565 : SSTV_F_PACK;
 	keep();
 	decoder(s_m->link.id);
 	save();
@@ -410,7 +412,7 @@ static void phone(void)
 	bool more, joined;
 
 	more = SSTV_LinkSend(BLE_Room(), BLE_Idle());
-	BLE_Fast(s_keep.format == SSTV_F_PD || (more && SSTV_State(&s_m->rx) == SSTV_S_WAIT));   // what is left of a picture: nothing to disturb
+	BLE_Fast(s_keep.format == SSTV_F_PACK || (more && SSTV_State(&s_m->rx) == SSTV_S_WAIT));   // what is left of a picture: nothing to disturb
 	BLE_Tick();
 	joined = BLE_Joined();
 	if (joined)
@@ -468,7 +470,7 @@ static bool text(void)
 		}
 		o = Put(o, s_keep.flat ? " FL" : " ST");
 		if (!s_off)
-			Put(o, s_keep.format == SSTV_F_PD ? " 320" : " 128");
+			Put(o, s_keep.format == SSTV_F_PACK ? " 320" : " 128");
 	}
 	if (line(0, b, s_entry_n ? COLOR_WARN : COLOR_ACCENT))
 		return true;
