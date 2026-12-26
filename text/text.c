@@ -13,6 +13,7 @@
 #include "app/scratch.h"
 #include "app/textcore.h"
 #include "app/keys.h"
+#include "driver/bk4819.h"
 #include "radio/radio.h"
 #include "app/appdata.h"
 #include <stddef.h>
@@ -22,6 +23,7 @@
 /* textcore.c, for the mode */
 void TC_Listen(TextCore_t *t);
 void TC_Deaf(void);
+extern const char *gTcNoReply;
 
 /* The UV-K5's AirCopy: 1200 baud FSK, the sync word the BK4819 starts up with, its own CRC, scrambled. Facts from
  * egzumer's UV-K5 firmware (Apache-2.0). */
@@ -180,6 +182,7 @@ static void box_take(void)
 
 /* ------------------------------------------------------------------ the mode */
 static bool s_mode;
+static uint16_t s_text_ms;               /* the message's own time on the bottom line, before why there was no reply */
 
 static void mode_end(void)
 {
@@ -194,13 +197,23 @@ static void mode_tick(bool run)
 		mode_end();
 		return;
 	}
+	/* The radio asleep (MENU: SLEEP) has the receiver off for 3 s of every 3.2 (app.c duty_tick). A signal that opens the
+	 * squelch wakes it, but with a receive tone set the packets, which carry none, don't: the message was lost. So the
+	 * receiver goes on again here, and TC_Tick sets the modem. The screen stays off until a message comes. */
+	if (!BK4819_ReadRegister(BK4819_REG_30))
+		RADIO_Apply();
 	TC_Tick(&T);                         /* beeps, wakes the screen and shows the envelope for a message */
-	if (!T.n)
-		return;
-	for (unsigned i = T.n; i--; )
-		box_put(&T.msg[i]);
-	APP_ModeSay(T.msg[0].text, COLOR_WARN);
-	T.n = 0;
+	s_text_ms = s_text_ms > APP_TICK_MS ? (uint16_t)(s_text_ms - APP_TICK_MS) : 0;
+	if (T.n) {
+		for (unsigned i = T.n; i--; )
+			box_put(&T.msg[i]);
+		APP_ModeSay(T.msg[0].text, COLOR_WARN);
+		T.n = 0;
+		s_text_ms = 3000;
+	} else if (gTcNoReply && !s_text_ms) {
+		APP_ModeSay(gTcNoReply, COLOR_TX);
+		gTcNoReply = 0;
+	}
 }
 
 static void enter(void)
