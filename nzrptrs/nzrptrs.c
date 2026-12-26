@@ -1,11 +1,11 @@
-/* NZ RPTRS v1.1 for Open-UV5R-Mini: just tune.
+/* NZ RPTRS v1.2 for Open-UV5R-Mini: just tune.
  * UP/DOWN step through NZ repeaters (Auckland first); each step tunes the radio live,
  * repeater shift and CTCSS tone set. EXIT leaves the radio on that repeater.
  * PTT transmits there (amateur licence required). Data checked 25 Dec 2026 vs vhf.nz. */
 #include "app/userapp.h"
 #include "radio/radio.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 #define APP_AUTHOR  "Luna for Phillip"
 #define APP_SYSTEM  "1.0.23"
 #define APP_WARN    "Tuning does not make transmitting legal. Amateur bands need a licence."
@@ -39,7 +39,7 @@ static const Ent_t LIST[] = {
 	{ 43992500u, -5000, 0, false, "DUNEDIN NAT" },
 	{ 14650000u, 0, 0, false, "2M CALL 146.500" },
 	{ 43350000u, 0, 0, false, "70CM CALL 433.500" },
-	{ 14480000u, 0, 0, false, "APRS 144.800" },
+	{ 14457500u, 0, 0, false, "APRS 144.575" },
 	{ 43780000u, 0, 0, true,  "ISS RPTR DOWN" },
 	{ 14580000u, 0, 0, true,  "ISS VOICE DOWN" },
 };
