@@ -15,7 +15,7 @@
 #define IN_RING  512u                // the controller's calls to the tick
 #define ANSWERS  6u
 #define UNDERWAY (s_fast ? 6u : 4u)  // packets in the controller, which has room for 8; the serial link has 6 (docs/BLUETOOTH.md)
-#define FRAMES   96u                 // queued: 4 pairs of format 1 (2 s)
+#define FRAMES   96u                 // queued: 9 pairs of format 2 (2.8 s of Robot 36, 4.8 s of PD120)
 #define SHALLOW  16u                 // 3 rows of format 0, whose picture is kept where the other slots are
 
 enum { IN_FIRST = 1, IN_MORE, IN_UP, IN_DOWN };
@@ -458,8 +458,9 @@ void BLE_Tick(void)
 		b->lost = 0;
 		b->skip = true;
 	}
-	if (b->listens && b->asked != (s_fast ? 2u : 1u)) {   // 30 ms: format 1 needs about 150 packets a second, six at a time make 200.
-		const uint8_t lo = s_fast ? 24 : 64, hi = s_fast ? 24 : 80;   // 15 ms cost the wire 4.8 % of its samples. 80 to 100 ms: format 0 needs about 15
+	if (b->listens && b->asked != (s_fast ? 2u : 1u)) {   // 45 ms: format 2 needs up to 105 packets a second, six at a time make 133.
+		const uint8_t lo = s_fast ? 36 : 64, hi = s_fast ? 36 : 80;   // 15 ms cost the wire 4.8 % of its samples; 30 ms are a fifth of
+		                                                                 // Robot 36's row, always the same places in it. 80 to 100 ms: format 0 needs about 15
 		const uint8_t ask[12] = { 0x12, (uint8_t)(s_fast ? 2 : 1), 8, 0, lo, 0, hi, 0, 0, 0, 400 & 255, 400 >> 8 };
 		b->asked = s_fast ? 2 : 1;
 		answer(5, ask, sizeof ask);

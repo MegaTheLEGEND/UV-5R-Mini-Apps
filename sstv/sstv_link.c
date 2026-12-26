@@ -34,6 +34,37 @@ static void send_row(uint8_t id, uint16_t row, uint8_t plane, const uint8_t *p, 
 	}
 }
 
+static uint8_t nearest(int32_t *v, int32_t to)           // the step from *v that comes nearest; *v is then what the phone has
+{
+	static const uint8_t STEP[8] = SSTV_STEPS;
+	int32_t d = to - *v;
+	uint8_t k = 0, down = d < 0 ? 8u : 0u;
+
+	if (down)
+		d = -d;
+	while (k < 7u && 2 * d > STEP[k] + STEP[k + 1u])
+		k++;
+	*v += down ? -STEP[k] : STEP[k];
+	*v = *v < 0 ? 0 : *v > 255 ? 255 : *v;
+	return down | k;
+}
+
+static void send_packed(uint8_t id, uint16_t row, uint8_t plane, const uint8_t *p, unsigned n)   // n points, an even number
+{
+	uint8_t f[SSTV_WIRE_MAX], o[SSTV_LINE_MAX];
+
+	for (unsigned at = 0; at < n; at += SSTV_PACK_MAX) {
+		unsigned k = n - at > SSTV_PACK_MAX ? SSTV_PACK_MAX : n - at, b = 0;
+		int32_t v = p[at];
+		o[b++] = p[at];
+		for (unsigned i = 0; i < k; i += 2u) {
+			uint8_t low = nearest(&v, p[at + i]);
+			o[b++] = (uint8_t)(low | nearest(&v, p[at + i + 1u]) << 4);
+		}
+		SSTV_Out(SSTV_T_LINE, f, SSTV_Line(f, id, row, plane, (uint16_t)at, o, b));
+	}
+}
+
 static void clear_sums(SstvLink_t *l)
 {
 	for (unsigned i = 0; i < SSTV_RGB_W; i++)
@@ -205,8 +236,8 @@ void SSTV_OnStart(const SstvMode_t *m, uint8_t flags)
 	l->mode = m->mode;
 	l->fifths = m->pairs > 124u ? 1 : 2;
 	l->have = 0;
-	l->w = l->format == SSTV_F_PD ? SSTV_PD_W : SSTV_RGB_W;
-	l->h = l->format == SSTV_F_PD ? (uint16_t)(2u * m->pairs) : (uint16_t)(2u * m->pairs * l->fifths / 5u);
+	l->w = l->format == SSTV_F_PACK ? SSTV_PD_W : SSTV_RGB_W;
+	l->h = l->format == SSTV_F_PACK ? (uint16_t)(2u * m->pairs) : (uint16_t)(2u * m->pairs * l->fifths / 5u);
 	l->rows = l->shown = 0;
 	l->open = true;
 	clear_sums(l);
@@ -234,8 +265,14 @@ void SSTV_OnPlane(uint16_t pair, uint8_t plane, const uint8_t *p, uint16_t w)
 	SstvLink_t *l = gSstvLink;
 	uint8_t *to = plane == SSTV_P_Y1 ? l->y1 : plane == SSTV_P_RY ? l->ry : plane == SSTV_P_BY ? l->by : l->y2;
 
-	if (l->format == SSTV_F_PD) {
-		send_row(l->id, pair, plane, p, w, 1);
+	if (l->format == SSTV_F_PACK) {
+		if (plane == SSTV_P_RY || plane == SSTV_P_BY) {
+			uint8_t c[SSTV_PD_W / 2u];
+			for (unsigned i = 0; i < w / 2u; i++)
+				c[i] = (uint8_t)((p[2u * i] + p[2u * i + 1u] + 1u) / 2u);
+			send_packed(l->id, pair, plane, c, w / 2u);
+		} else
+			send_packed(l->id, pair, plane, p, w);
 		narrow(to, p);
 	} else
 		for (unsigned i = 0; i < SSTV_RGB_W; i++)
@@ -244,7 +281,7 @@ void SSTV_OnPlane(uint16_t pair, uint8_t plane, const uint8_t *p, uint16_t w)
 	if (l->have != 15u)
 		return;
 	l->have = 0;
-	if (l->format == SSTV_F_PD)
+	if (l->format == SSTV_F_PACK)
 		l->rows++;
 	rgb_row(l, l->y1);
 	rgb_row(l, l->y2);
