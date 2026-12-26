@@ -564,6 +564,8 @@ static void got_plain(TextCore_t *t)     /* UV-K5: printable, with an end */
 	add(t, TC_IN, 0, s);
 }
 
+const char *gTcNoReply;                  /* why the last reply did not go out, for the mode (text.c); 0: it did */
+
 static void reply(TextCore_t *t)
 {
 	TxtPkt_t k;
@@ -575,7 +577,9 @@ static void reply(TextCore_t *t)
 	k.re = t->re_id;
 	/* pkt holds the message on its way: the reply is made in the receive buffer, which is free now */
 	t->proto->seal(&k, (uint8_t *)t->rx);
-	(void)transmit(t, (const uint8_t *)t->rx, 1);
+	gTcNoReply = transmit(t, (const uint8_t *)t->rx, 1);
+	if (gTcNoReply)                      /* the TX lock, for one: the sender goes on and shows it as not delivered */
+		TC_Say(t, gTcNoReply);
 	t->redraw = true;
 }
 
@@ -830,5 +834,23 @@ void TC_Leave(TextCore_t *t)
 		s_held = false;
 		APP_HoldSaves(false);
 	}
+	RADIO_Apply();
+}
+
+/* For the mode (text.c): the receiver on the side as it is set, tone and all, and its messages answered. Nothing is drawn: TC_Tick
+ * draws only while it sends a message of ours, and there is none here. */
+void TC_Listen(TextCore_t *t)
+{
+	floor_reset();
+	if (!t->me)
+		t->me = (uint8_t)(1u + TC_Random() % 255u);
+	t->view = V_LIST;
+	t->offset = t->learned = t->proto->modem->offset;
+	rx_arm(t);
+}
+
+void TC_Deaf(void)
+{
+	modem_off();
 	RADIO_Apply();
 }
