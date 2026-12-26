@@ -5,13 +5,15 @@
 # RNS executes that file and takes the `interface_class` global from it.
 #
 # MTU stays at the RNS default (500) in the [reticulum] section; this
-# interface declares its own 224 and FIXED_MTU = True, so RNS's link MTU
-# discovery clamps links and resources to 224 automatically (link requests
-# signal 224; without FIXED_MTU RNS would signal the global 500). Every
-# link/resource packet's air frame is payload + 2 B FCS inside the radio's RX
-# modem FIFO (FSKRX_LEN = 250 B, with bit-stuffing headroom); announces
-# (~190 B) pass directly. Plain single-packet traffic above 224 B still cannot
-# be carried on the air (RNS sizes non-link packets by its global MTU).
+# interface declares HW_MTU 224 and FIXED_MTU = True, so Reticulum's native
+# link MTU discovery negotiates 224 B links (Resource parts are then <=143 B
+# payload / <=207 B link packets, already fragmented by Reticulum Resource).
+# With fragment = True the interface also splits any upper packet above 180 B
+# (announces ~224 B, opportunistic LXMF messages, larger link packets) into
+# UVF1 fragments <=180 B on the air and reassembles at the peer interface;
+# this keeps HDLC bit-stuffing inside the radio's RX FIFO and avoids the NRFB
+# decoder's low reliability on long frames. Both ends of a link must enable
+# fragment = True. Upper layers (RNS/LXMF/Sideband) are unchanged.
 
 [interfaces]
 
@@ -35,6 +37,16 @@
 
   # Keep on: one frame in flight, the radio answers READY after each frame.
   flow_control = True
+  # READY watchdog (stock 5 s). Raise it if a slow half-duplex bridge (e.g.
+  # HackRF TX turnaround) can take more than 5 s before READY; otherwise the
+  # interface unlocks early and overruns the radio's one-frame queue.
+  flow_control_timeout = 5
+
+  # Interface-level fragmentation (see BENCHMARKS.md): splits upper packets
+  # above the internal 180 B air-frame budget into UVF1 fragments and
+  # reassembles them on the peer UV5RInterface. Reticulum/LXMF/Sideband stay
+  # standard. Both ends of a link must enable it.
+  fragment = True
 
   # 224 default: payload + FCS (226) fits the radio's RX modem FIFO (250 B)
   # with headroom, and stays above RNS's absolute minimum MTU (219).

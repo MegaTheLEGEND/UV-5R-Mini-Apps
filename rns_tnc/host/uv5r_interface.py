@@ -3,7 +3,10 @@
 # STATUS: bench-tested on a real UV-5R Mini running the app (serial and BLE
 # KISS paths, TX and an RNS 1.6.2 announce); the app's 1200/2200 receive
 # decoder (2x sampling, FX.25 repair) came from TNC BLE 0.6 by KD8IAY (see
-# rns_tnc/README.md); a two-node RF Reticulum link is still untested.
+# rns_tnc/README.md). A two-node RF Reticulum/LXMF link was validated on a
+# HackRF One emulated peer at 144.390 MHz and 432.500 MHz (see
+# rns_tnc/host/BENCHMARKS.md); the radio RX path on NRFB remains intermittent
+# and needs retries, especially on VHF and for air frames above ~200 B.
 #
 # How RNS loads it (verified against RNS master, RNS/Reticulum.py:1399-1424):
 #   An interface whose "type" is not one of the built-ins is loaded from the
@@ -48,11 +51,16 @@
 #   * Stock interfaces write each frame with a single serial.write() call
 #     (KISSInterface.py:273). A max-size escaped frame is ~510 bytes, but the
 #     radio's serial ring is 256 bytes and its app drains it every <= 20 ms
-#     tick, so the write must be paced. This interface sends <= 192 bytes per
+#     tick, so the write must be paced. This interface sends <= 48 bytes per
 #     20 ms (FENDs only at the ends; data is escaped, so splitting is legal).
-#   * Flow control mirrors stock KISSInterface exactly: interface_ready /
-#     packet_queue / process_queue() on the radio's KISS READY (0x0F), with
-#     the same 5 s unlock watchdog (KISSInterface.py:261-297, 336-351).
+#   * Flow control mirrors stock KISSInterface (interface_ready /
+#     packet_queue / process_queue() on KISS READY 0x0F); the unlock watchdog
+#     defaults to 5 s (stock) and can be raised with flow_control_timeout.
+#   * RNS Resource can call process_outgoing() from several worker threads.
+#     The ready flag, fragment queue and packet queue are serialized with a
+#     re-entrant lock; without it two packets can both pass the ready check
+#     and the radio (which skips DATA while its one frame is in flight) then
+#     drops frames and the bridge sends extra READYs that cascade drops.
 #   * Android/embedded: subclass and override _open_serial() to plug in
 #     usb-serial-for-android instead of pyserial.
 #   * Optional station ID beacon (id_callsign / id_interval), sent from the
@@ -80,9 +88,50 @@ class KISS:
     CMD_RETURN     = 0xFF
 
 
+# Optional interface-level fragmentation (config `fragment = True`):
+# Reticulum's network MTU is the global RNS.Reticulum.MTU (500 B). Links
+# negotiate the interface's real HW_MTU natively (fixed MTU 224 B), so
+# link/Resource traffic is already split into 143 B resource parts (<=207 B
+# link packets) by Reticulum Resource; this interface keeps that native link
+# MTU instead of pretending 500 B. Packets sized from the global MTU that are
+# not link packets (announces ~224 B, opportunistic LXMF) can exceed the air
+# budget; in addition this radio's NRFB RX decoder is much more reliable on
+# short air frames, so when fragment=True the interface splits any upper
+# packet above FRAG_MAX_FRAME (180 B) into UVF1 fragments <=180 B, reassembles
+# at the peer interface, and hands the original packet to Reticulum before
+# Transport validation. The radio app stays a transparent KISS TNC; upper
+# layers stay standard (RNS/LXMF/Sideband untouched). Both ends must enable
+# fragment = True for traffic above the fragment frame budget.
+FRAG_MAGIC = b"UVF1"
+FRAG_HDR = 9          # magic(4) + idx(1) + total(1) + msg_id(1) + orig_len(2)
+FRAG_PAD_MIN = 16     # radio app RX requires air frame >=18 B (payload + FCS)
+# NRFB RX decoder reliability degrades on long air frames (bench: <=180 B
+# reliable, >=213 B mostly lost), even though the app KISS payload cap is
+# 224 B. Split any upper packet above this frame budget; the peer interface
+# reassembles it before delivery, so link MTU stays 224 and upper layers see
+# the same packet. Short frames also keep HDLC bit-stuffing inside FSKRX_LEN.
+# The fragment header is 9 bytes: magic 'UVF1' + index(1) + total(1) +
+# msg_id(1) + original length(2 big-endian). Fragments shorter than 18 B
+# payload+FCS are padded to 16 B because the radio app RX ignores air frames
+# below its AX25_MIN_FRAME (18 B).
+FRAG_MAX_FRAME = 180
+
+
 class UV5RInterface(Interface):
 
-    CHUNK_BYTES    = 192    # serial bytes per paced write (radio ring = 256)
+    @property
+    def HW_MTU(self):
+        ctx = getattr(self, "_mtu_ctx", None)
+        override = getattr(ctx, "delivery_mtu", None) if ctx else None
+        if override is not None:
+            return override
+        return getattr(self, "_hw_mtu", None)
+
+    @HW_MTU.setter
+    def HW_MTU(self, value):
+        self._hw_mtu = value
+
+    CHUNK_BYTES    = 48     # serial bytes per paced write (radio ring = 256; conservative for overruns)
     CHUNK_INTERVAL = 0.020  # seconds between paced writes (radio tick <= 20 ms)
     # RNS only clamps a link's MTU to HW_MTU when the interface declares it as
     # fixed (Transport.next_hop_interface_hw_mtu / Transport inbound link
@@ -103,17 +152,37 @@ class UV5RInterface(Interface):
         slottime  = int(c["slottime"]) if "slottime" in c else 300
         txtail    = int(c["txtail"]) if "txtail" in c else 30
         mtu       = int(c["mtu"]) if "mtu" in c else 224
+        fr = c["fragment"] if "fragment" in c else False
+        self.fragment = fr if isinstance(fr, bool) else \
+            str(fr).lower() in ("true", "yes", "on", "1")
         self.id_callsign = c["id_callsign"] if "id_callsign" in c else None
         self.id_interval = int(c["id_interval"]) if "id_interval" in c else 600
         fc = c["flow_control"] if "flow_control" in c else True
         self.flow_control = fc if isinstance(fc, bool) else \
             str(fc).lower() in ("true", "yes", "on", "1")
+        if self.fragment:
+            # Fragmentation needs one frame in flight to keep fragment order.
+            self.flow_control = True
 
         if self.port is None:
             raise ValueError("No port specified for the UV5R interface")
 
-        self.HW_MTU = mtu
-        self.MTU = mtu            # >= RNS's absolute minimum (219, Reticulum.py:93)
+        self.air_mtu = mtu        # physical radio KISS payload cap (224 B)
+        self.frag_frame = min(self.air_mtu, FRAG_MAX_FRAME) if self.fragment \
+            and self.air_mtu > FRAG_HDR else self.air_mtu
+        # Links negotiate the radio's real air MTU natively (Reticulum's
+        # per-interface HW_MTU signalling + MTU discovery), so link/Resource
+        # packets fit single air frames and are not fragmented. Only packets
+        # sized from RNS's global MTU (500) that are not link packets, such as
+        # announces and opportunistic LXMF messages, can exceed air_mtu; the
+        # interface fragmentation layer below splits/reassembles those.
+        # Transport.preprocess_inbound validates every reassembled packet
+        # against interface.HW_MTU, so during delivery of a reassembled packet
+        # on this thread HW_MTU is temporarily exposed as RNS.Reticulum.MTU.
+        self.HW_MTU = self.air_mtu
+        self.MTU = RNS.Reticulum.MTU if self.fragment else self.air_mtu
+        self._rx_cap = RNS.Reticulum.MTU if self.fragment else self.air_mtu
+        self._mtu_ctx = threading.local()
         self.bitrate = 1200       # what the AFSK channel actually runs at
         self.IN  = True
         self.OUT = True
@@ -121,11 +190,17 @@ class UV5RInterface(Interface):
         # Flow-control state, mirroring stock KISSInterface.py:121-129
         self.packet_queue = []
         self.interface_ready = True
-        self.flow_control_timeout = 5
+        self.flow_control_timeout = int(c["flow_control_timeout"]) \
+            if "flow_control_timeout" in c else 5
         self.flow_control_locked = time.time()
         self.first_tx = None
+        self._tx_frames = []      # remaining fragments of the current packet
+        self._tx_msg_id = 0
+        self._rx_frags = {}       # msg_id -> {total, orig_len, parts, time}
+        self._rx_clean = time.time()
 
         self.wlock = threading.Lock()
+        self._tx_lock = threading.RLock()
         self.in_frame = False
         self.got_command = False
         self.rxb = 0
@@ -176,23 +251,52 @@ class UV5RInterface(Interface):
 
     # ------------------------------------------------------- outgoing ----
 
+    def _make_frames(self, data):
+        if not self.fragment or len(data) <= self.frag_frame:
+            return [bytes(data)]
+        chunk = self.frag_frame - FRAG_HDR
+        if chunk <= 0 or len(data) > 65535:
+            raise OverflowError("packet cannot be fragmented on UV5R")
+        total = (len(data) + chunk - 1) // chunk
+        if total > 255:
+            raise OverflowError("packet needs too many UV5R fragments")
+        mid = self._tx_msg_id & 0xFF
+        self._tx_msg_id = (self._tx_msg_id + 1) & 0xFF
+        frames = []
+        for i in range(total):
+            part = data[i * chunk:(i + 1) * chunk]
+            frame = (FRAG_MAGIC + bytes([i, total, mid])
+                     + len(data).to_bytes(2, "big") + part)
+            if len(frame) < FRAG_PAD_MIN:
+                # radio app RX drops air frames shorter than 18 B (payload+FCS)
+                frame += b"\x00" * (FRAG_PAD_MIN - len(frame))
+            frames.append(frame)
+        return frames
+
     def process_outgoing(self, data):
         if len(data) > self.MTU:
             raise OverflowError("packet exceeds UV5RInterface MTU "
                                 + str(self.MTU))
-        if self.online:
-            if self.interface_ready:
-                if self.flow_control:
-                    self.interface_ready = False
-                    self.flow_control_locked = time.time()
+        # RNS Resource can submit several packets concurrently from worker
+        # threads. Serialize interface_ready/_tx_frames/packet_queue so two
+        # packets cannot both pass the ready check and overflow the one-frame
+        # TNC flow control (it makes the radio skip frames and queues garbage).
+        with self._tx_lock:
+            if self.online:
+                if self.interface_ready:
+                    if self.flow_control:
+                        self.interface_ready = False
+                        self.flow_control_locked = time.time()
 
-                self._write_kiss_frame(data)
-                self.txb += len(data)
+                    frames = self._make_frames(data)
+                    self._tx_frames = frames[1:]
+                    self._write_kiss_frame(frames[0])
+                    self.txb += len(data)
 
-                if self.first_tx is None:
-                    self.first_tx = time.time()
-            else:
-                self.queue(data)      # radio is still TXing; send after READY
+                    if self.first_tx is None:
+                        self.first_tx = time.time()
+                else:
+                    self.queue(data)      # radio is still TXing; send after READY
 
     def _write_kiss_frame(self, data):
         frame = bytes([KISS.FEND, KISS.CMD_DATA]) \
@@ -223,13 +327,21 @@ class UV5RInterface(Interface):
         self.packet_queue.append(data)
 
     def process_queue(self):
-        # Stock semantics (KISSInterface.py:291-297)
-        if len(self.packet_queue) > 0:
-            data = self.packet_queue.pop(0)
-            self.interface_ready = True
-            self.process_outgoing(data)
-        elif len(self.packet_queue) == 0:
-            self.interface_ready = True
+        # Stock semantics (KISSInterface.py:291-297), plus next fragment of
+        # the current upper-layer packet when fragmentation is enabled.
+        with self._tx_lock:
+            if self._tx_frames:
+                if self.flow_control:
+                    self.flow_control_locked = time.time()
+                frame = self._tx_frames.pop(0)
+                self._write_kiss_frame(frame)
+                return
+            if len(self.packet_queue) > 0:
+                data = self.packet_queue.pop(0)
+                self.interface_ready = True
+                self.process_outgoing(data)
+            elif len(self.packet_queue) == 0:
+                self.interface_ready = True
 
     # -------------------------------------------------------- incoming ----
 
@@ -237,6 +349,11 @@ class UV5RInterface(Interface):
         try:
             while self.online:
                 chunk = self.serial.read(64)
+                if self.fragment and time.time() > self._rx_clean + 5.0:
+                    self._rx_clean = time.time()
+                    now = time.time()
+                    self._rx_frags = {k: v for k, v in self._rx_frags.items()
+                                      if now - v["time"] < 15.0}
                 # Same unlock watchdog as stock KISSInterface.py:344-351
                 if self.flow_control and not self.interface_ready:
                     if time.time() > self.flow_control_locked \
@@ -253,11 +370,49 @@ class UV5RInterface(Interface):
             RNS.log("UV5RInterface read loop stopped: " + str(e),
                     RNS.LOG_ERROR)
 
+    def _deliver(self, data):
+        if self.fragment and len(data) > self.air_mtu:
+            self._mtu_ctx.delivery_mtu = RNS.Reticulum.MTU
+            try:
+                self.owner.inbound(data, self)
+            finally:
+                self._mtu_ctx.delivery_mtu = None
+        else:
+            self.owner.inbound(data, self)
+
+    def _inbound_payload(self, payload):
+        if self.fragment and payload[:4] == FRAG_MAGIC and len(payload) >= FRAG_HDR:
+            idx = payload[4]
+            total = payload[5]
+            mid = payload[6]
+            orig_len = int.from_bytes(payload[7:9], "big")
+            chunk = self.frag_frame - FRAG_HDR
+            if (chunk <= 0 or total < 2 or idx >= total or
+                    orig_len <= self.frag_frame or orig_len > 65535 or
+                    total != (orig_len + chunk - 1) // chunk):
+                return
+            e = self._rx_frags.get(mid)
+            if e is None or e["total"] != total or e["orig_len"] != orig_len:
+                e = {"total": total, "orig_len": orig_len,
+                     "parts": {}, "time": time.time()}
+                self._rx_frags[mid] = e
+            expected = chunk if idx < total - 1 else orig_len - chunk * (total - 1)
+            if len(payload) < FRAG_HDR + expected:
+                return
+            e["parts"][idx] = payload[FRAG_HDR:FRAG_HDR + expected]
+            if len(e["parts"]) == total:
+                del self._rx_frags[mid]
+                data = b"".join(e["parts"][i] for i in range(total))
+                if len(data) == orig_len:
+                    self._deliver(data)
+            return
+        self._deliver(payload)
+
     def _on_byte(self, byte):
         if byte == KISS.FEND:
             if self.in_frame:
                 if self.rx_command == KISS.CMD_DATA and len(self.rx_buffer) > 0:
-                    self.owner.inbound(bytes(self.rx_buffer), self)
+                    self._inbound_payload(bytes(self.rx_buffer))
                 elif self.rx_command == KISS.CMD_READY:
                     # the radio transmitted (or dropped) the frame in flight
                     self.process_queue()
@@ -282,7 +437,7 @@ class UV5RInterface(Interface):
             elif byte == KISS.TFESC:
                 byte = KISS.FESC
             self.rxb = 0
-        if len(self.rx_buffer) < self.HW_MTU:  # stock caps at HW_MTU too
+        if len(self.rx_buffer) < self._rx_cap:
             self.rx_buffer.append(byte)
 
     # ------------------------------------------------------- lifecycle ----
