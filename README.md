@@ -39,6 +39,21 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
+| [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
+| [BEEP REPLY](beep_reply) | answers with a call sign in Morse after a transmission | Tools |
+| [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
+| [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
+| [MINI SIEGE](minisiege) | a small medieval strategy game | Games |
+| [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
+| [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; needs the receive-audio wire | Listen |
+| [P25](p25) | P25 Phase 1 calls with voice; receive only; needs the receive-audio wire | Listen |
+| [RADIO ID](radioid) | the radio's factory record, read only | Tools |
+| [RICKROLL](rickroll) | a chorus as tones on the selected channel; it transmits | Tools |
+| [SEA BATTLE](seabattle) | naval battle against the radio | Games |
+| [SIMPLE HOME SCREEN](simplehome) | the channel name in large letters with a short menu; a home screen | Tools |
+| [ENHANCED SPECTRUM](spectrum2) | the UV-K5 spectrum | Tools |
+| [THEME](theme) | the colors and fonts of the radio's screens | Tools |
+| [TNC BLE](tnc_ble) | a KISS TNC over Bluetooth for phone APRS apps, or over the cable | Bluetooth |
 | [APRS](aprs) | positions, stations heard and messages; BLE GPS position updates (paired phone) | Digital |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
