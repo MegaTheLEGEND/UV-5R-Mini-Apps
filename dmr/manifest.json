@@ -1,29 +1,30 @@
 {
   "name": "DMR",
   "title": "DMR (experimental)",
-  "version": "1.2",
+  "version": "2.0",
   "category": "Listen",
-  "description": "Experimental: not yet tried on a real DMR signal. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
+  "description": "Experimental: real DMR calls have been read on one radio; a weak call is hard to understand, and the screen says how well the voice comes in. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
   "sources": [
     "dmr.c",
     "dmrrx.c",
     "dmrdata.c",
     "dmri.h",
     "dmr.h",
+    "amend.c",
     "avoice.c",
     "avoice.h",
     "mbe_mbelib.c",
     "mbe_ambe3600x2450.c",
-    "mbe_ecc.c",
     "mbe_sys.h",
     "mbelib.h",
     "mbelib_const.h",
     "ambe3600x2450_const.h",
-    "ecc_const.h"
+    "wirevol.h",
+    "wirecheck.h"
   ],
   "picture": "dmr.png",
-  "needs": "APP_ModeSay",
-  "warning": "Experimental: on a radio it has only had a test signal, and played about half of it. Never tried on a real DMR signal.",
-  "news": "Reads signals whose low end is cut",
+  "needs": "SYS_Feature",
+  "warning": "Experimental: real DMR calls have been read on one radio. A weak call is still hard to understand.",
+  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire this app needs.",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
 }

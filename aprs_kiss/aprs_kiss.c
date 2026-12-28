@@ -27,7 +27,7 @@
  *
  * Radio to phone: a frame FSKRX_Poll accepts (FCS already removed) is wrapped as one KISS data
  * frame and notified on the RX characteristic. The phone concatenates notifications.
- * Phone to radio: a KISS data frame written to the TX characteristic is sent with RADIO_SendAfsk
+ * Phone to radio: a KISS data frame written to the TX characteristic is sent with send_afsk
  * after RADIO_TxRefusal and RADIO_StartTx, so the radio's own TX lock still applies. The FCS is
  * added here. The phone supplies the AX.25 header; this app does not insert a call sign.
  *
@@ -82,14 +82,14 @@
  *    AX25_MIN_FRAME=18..AX25_MAX_FRAME=256 bytes including 2-byte FCS (16..254 bytes KISS payload).
  *    Incoming 15-byte AX.25 S/U control frames without digipeaters (SABM/UA/RR/DISC) and incoming
  *    frames > 254 bytes payload (e.g. long Enhanced Messaging / 256-byte info + path) are dropped by
- *    the firmware modem on RX, even though TX supports 15..330 bytes via RADIO_SendAfsk.
+ *    the firmware modem on RX, even though TX supports 15..330 bytes via send_afsk.
  * 2. TX queue depth: KISS_AIR_SLOTS = 4 frames. Bursts larger than 4 frames while transmitting at
  *    1200 bps drop excess frames (counted in D).
  * 3. BLE ATT MTU = 23: single 27-byte Link Layer ACL packet per PDU (max 20 KISS bytes per write or
  *    notification); clients stream-reassemble across packets. No L2CAP TX fragmentation.
  * 4. No CAT / frequency control over BLE KISS: clients like Radio Messenger cannot auto-switch
  *    between APRS and Enhanced frequencies; tune manually on the radio (keys 2/3 or UP/DOWN).
- * 5. Fixed TX tail: KISS TXTAIL is stored and displayed, but RADIO_SendAfsk always sends 3 post-flags
+ * 5. Fixed TX tail: KISS TXTAIL is stored and displayed, but send_afsk always sends 3 post-flags
  *    (~20 ms at 1200 bps) and blocks the main loop for the full transmit duration.
  * 6. Half-duplex 1200 bps Bell 202 AFSK only: KISS Full Duplex skips CSMA but the BK4819 cannot
  *    receive while transmitting; no 9600 bps G3RUH or FX.25 FEC.
@@ -98,6 +98,7 @@
  */
 #include "app/userapp.h"
 #include "bt/bt.h"
+#include "driver/bk4819.h"
 #include "radio/ax25.h"
 #include "radio/fskrx.h"
 #include "aprspos.h"
@@ -108,7 +109,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.00"
+#define APP_VERSION "2.1"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -946,6 +947,79 @@ static void learn_own(Work *w, const uint8_t *frame, unsigned len)
 	w->own_dirty = 1;
 }
 
+/* Workaround for NRFB (BK4819 REG_00 = 0x4829), as in RNS TNC, TNC BLE and APRS: RADIO_SendAfsk turns on the local
+ * monitor (BK4819_TxMonitor), whose REG_48 = 0xB8A2 write kills the tone modulation, so only a bare carrier goes out.
+ * RADIO_TxTone(17, false) starts the same single-tone generator with the monitor off; Bell 202 (1200/2200 Hz,
+ * 1200 baud) is then keyed on REG_71/REG_72 with the core's HDLC, NRZI and timing rules. Nothing is heard locally. */
+#define AFSK_MARK_HZ    1200u
+#define AFSK_SPACE_HZ   2200u
+#define AFSK_POST_FLAGS 3u
+
+typedef struct {
+	uint32_t t0, tps, bits;            /* start, timer ticks per second, bits sent so far */
+	uint16_t mark, space;
+	uint8_t  level;                    /* NRZI line level: 1 mark, 0 space */
+} Afsk;
+
+static uint16_t afsk_word(uint32_t hz)
+{
+	return (uint16_t)((hz * 1032444u + 50000u) / 100000u);
+}
+
+/* One data bit: a 0 changes the tone, a 1 keeps it. Returns when its 1/1200 s is over. */
+static void afsk_bit(Afsk *a, unsigned bit)
+{
+	if (!bit)
+		a->level ^= 1u;
+	BK4819_WriteRegister(BK4819_REG_71, a->level ? a->mark : a->space);
+	a->bits++;
+	while (SYSTEM_Raw() - a->t0 < a->bits * (a->tps / 8u) / 150u)
+		;
+	if (!(a->bits & 63u))
+		SYSTEM_WatchdogClear();
+}
+
+static void afsk_flags(Afsk *a, unsigned n)
+{
+	unsigned i;
+
+	while (n--)
+		for (i = 0; i < 8u; i++)
+			afsk_bit(a, (0x7Eu >> i) & 1u);
+}
+
+static __attribute__((noinline)) int send_afsk(const uint8_t *frame, unsigned len, unsigned pre)
+{
+	Afsk a;
+	unsigned i, k, ones = 0;
+
+	if (!RADIO_TxTone(17, false))
+		return 0;
+	a.mark = afsk_word(AFSK_MARK_HZ);
+	a.space = afsk_word(AFSK_SPACE_HZ);
+	a.tps = SYSTEM_TicksPerSec();
+	a.bits = 0;
+	a.level = 1;
+	BK4819_WriteRegister(BK4819_REG_72, 0);
+	a.t0 = SYSTEM_Raw();
+	afsk_flags(&a, pre ? pre : 1u);
+	for (i = 0; i < len; i++) {
+		for (k = 0; k < 8u; k++) {
+			unsigned bit = (frame[i] >> k) & 1u;
+
+			afsk_bit(&a, bit);
+			ones = bit ? ones + 1u : 0u;
+			if (ones == 5u) {          /* bit stuffing */
+				afsk_bit(&a, 0);
+				ones = 0;
+			}
+		}
+	}
+	afsk_flags(&a, AFSK_POST_FLAGS);
+	RADIO_TxToneOff();
+	return 1;
+}
+
 /* Transmit one AX.25 frame (FCS already appended) through the radio's own TX checks. */
 static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_msg)
 {
@@ -973,7 +1047,7 @@ static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_ms
 	gVfo.ptt_id = 0;
 	ok = RADIO_StartTx();
 	if (ok) {
-		ok = RADIO_SendAfsk(frame, n, pre);
+		ok = send_afsk(frame, n, pre);
 		RADIO_EndTx();
 	}
 	gVfo.tx_tone = tone;

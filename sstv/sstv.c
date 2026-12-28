@@ -19,8 +19,9 @@
 #include "driver/bk4819.h"
 #include "sstv_ble.h"
 #include "sstv_link.h"
+#include "wirecheck.h"
 
-#define APP_VERSION "1.2"
+#define APP_VERSION "1.3"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples
@@ -231,6 +232,7 @@ static void enter(void)
 	for (unsigned i = 0; i < RING; i++)
 		s_m->ring[i] = EMPTY;
 	decoder((uint8_t)SYSTEM_Raw());      // an id the phone has not just seen: it would go on with that picture
+	wc_look(true);                       // it says so if the wire is not there; before Bluetooth and the samples
 	(void)BLE_Start();                   // before the samples run: it takes a while. Without it the display still works
 	keep();
 
@@ -515,7 +517,7 @@ static AppsResult_t tick(bool full)
 	uint32_t t;
 
 	if (full) {
-		Clear("SSTV", APP_VERSION);
+		Clear("SSTV", s_wc == WC_NONE ? "NO WIRE?" : APP_VERSION);
 		if (s_m)
 			memset(s_m->shown, 0, sizeof s_m->shown);
 	}

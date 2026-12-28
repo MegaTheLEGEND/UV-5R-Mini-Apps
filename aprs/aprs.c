@@ -1,7 +1,8 @@
 /* Open-UV5R-Mini: APRS (ENABLE_APP_APRS, Sean asked 2026-11-27): MENU -> APPS -> APRS.
  *
  * While open, the selected side listens on the APRS frequency (`REGION` setting, or the radio's REGION item when
- * AUTO: 144.390 MHz US, 144.800 EU/UK, 145.175 AU; presets for NZ, AR/UY, BR, JP, CN, KR and TH; or a typed FREQ);
+ * AUTO: 144.390 MHz US, 144.800 EU/UK, 145.175 AU; VHF presets for the main countries by ISO 3166-1 alpha-2 code,
+ * with the UHF channel of AR, EU, JP, AU and NZ when there is one; or a typed FREQ);
  * the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
  *
  *   Receive   through the BK4819's FSK modem (radio/fskrx.c, experimental, not tried on a radio yet). Heard
@@ -12,12 +13,16 @@
  *             bug), through the normal transmit checks (TX lock: only where the radio may transmit). With BEACON set,
  *             it is also sent every 10, 20 or 30 minutes while the app is open.
  *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
- *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or a
- *             standard 2 m APRS frequency (US/CA, EU/UK, AU, NZ, AR/UY, BR, JP, CN, KR, TH), and CUSTOM when FREQ was
- *             typed to something else. The frequency is kept in the app's own flash.
+ *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or an
+ *             APRS frequency template labelled with its ISO 3166-1 code (VHF for the main countries; UHF for AR,
+ *             EU, JP, AU and NZ), and CUSTOM when FREQ was typed to something else. The frequency is kept in the
+ *             app's own flash, as are the BLE, FORMAT and SAVE POS options (OPT_KEY).
  *             The rows: FREQ, REGION, call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID,
- *             icon, latitude and longitude (typed DDMM.m, * flips N/S or E/W), the beacon time and the receive mode
- *             (1200/2200 Bell 202 or 1200/2400 FFSK). Kept with the radio's settings.
+ *             icon, latitude and longitude (typed DDMM.m, * flips N/S or E/W), the beacon time, the receive mode
+ *             (1200/2200 Bell 202 or 1200/2400 FFSK), BLE (the GPS serial link on/off), FORMAT ($GPS or NMEA) and
+ *             SAVE POS (a BLE fix also writes the LAT/LON settings). The settings screen scrolls its eight rows;
+ *             the list screen shows Callsign: xxxx (yellow) and under it the latest BLE position (DDMM.mmN/DDDMM.mmW) and
+ *             its age together in blue. Kept with the radio's settings.
  *
  *   Messages  2 : who to, the text, SEND, and the last messages to us. One to us opens by itself (unless something is being
  *             typed or set), MENU answers it. Numbered messages to us are acknowledged; ours carry a number, and the
@@ -31,13 +36,17 @@
  * Timed beacons and acknowledgements wait until nobody else is on the channel (RADIO_Carrier).
  *
  *   GPS       while the app is open or running as the MODULATION=APRS mode it also advertises the firmware's BLE serial
- *             link (Nordic UART Service). A paired phone connects, writes "$GPS,<lat>,<lon>\n" (signed decimal
- *             degrees) or an NMEA $GPRMC/$GPGGA line with a fix, and disconnects. The fix is kept in RAM (1/100
- *             minute) and used for beacons and distances; LAT/LON in the settings stay the static flash default.
+ *             link (Nordic UART Service), unless BLE is OFF in the settings. A paired phone connects, writes
+ *             "$GPS,<lat>,<lon>\n" (signed decimal degrees) or an NMEA $GPRMC/$GPGGA line with a fix, and disconnects;
+ *             FORMAT chooses which of the two is accepted. The fix is kept in RAM (1/100 minute) and used for beacons
+ *             and distances; with SAVE POS on it also becomes the LAT/LON setting, otherwise those stay the static
+ *             flash default.
  *
- * Keys on the list: UP/DOWN pick, MENU the station's details, 1 beacon, 2 messages, 0 the other receive mode, * settings,
- * EXIT back. */
+ * Keys on the list: UP/DOWN pick, MENU the station's details, 1 beacon, 2 messages, 3 alert beacon, 4 emergency
+ * beacon, 0 the other receive mode, * settings, EXIT back. */
 #include "app/userapp.h"
+#include "app/scratch.h"
+#include "driver/system.h"
 #define APP_MODE 1                       /* MODULATION: APRS (gAppMode) */
 #include "app/app.h"
 #include "app/appdata.h"
@@ -56,6 +65,10 @@
 #include "ui/textentry.h"
 #include "ui/theme.h"
 
+const char *APRS_SymbolName(char table, char code, char *overlay);
+unsigned APRS_BuildBeaconAlert(const AprsConf_t *c, const char *prefix, bool emergency, uint8_t *frame, unsigned max);
+
+
 #define HEARD_N      6u                  /* 8 until 1.3: apps have 1536 bytes of RAM */
 #define ROW_Y(r)     ((uint8_t)(26u + 11u * (r)))
 #define SAY_MS       2500u
@@ -68,35 +81,100 @@ typedef struct {
 	uint8_t     count;
 } Heard_t;
 
-enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT };   /* V_TYPE: a field of V_MSG */
-enum { S_FREQ, S_REGION, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
+enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT, V_CONFIRM };   /* V_TYPE: a field of V_MSG */
+enum { S_FREQ, S_REGION, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE,
+       S_BLE, S_FMT, S_SAVPOS, S_ALERT, S_N };
 #define FREQ_KEY   0x46525031u          /* the tag of the kept frequency */
+#define OPT_KEY    0x4F505431u          /* the tag of the app options (bit set below) */
+#define REGION_KEY 0x52454731u          /* the tag of the chosen REGION template index */
+#define PEND_KEY   0x50454E31u          /* the tag of the kept inbox (last messages) */
+#define OPT_BLE    0x01u                /* 1: BLE serial link for GPS fixes on */
+#define OPT_NMEA   0x02u                /* 1: NMEA $GPRMC/$GPGGA instead of $GPS */
+#define OPT_SAVEPOS 0x04u               /* 1: a BLE fix updates the LAT/LON setting */
+#define OPT_ALERT_SHIFT 3u              /* bits 3-4: 0 off, 1 !ALERT!, 2 !EMERGENCY! */
+#define OPT_ALERT_MASK  (3u << OPT_ALERT_SHIFT)
+#define ALERT_OFF       0u
+#define ALERT_ALERT     1u
+#define ALERT_EMERGENCY 2u
 
-/* Standard 2 m APRS frequencies. AUTO follows the radio's REGION item (US 144.390,
- * AU 145.175, else 144.800). US: North America; EU: Europe/UK/Africa/Middle East;
- * AR: Argentina/Uruguay/Paraguay; JP: 1200 baud. Kept as the frequency in FREQ_KEY. */
-enum { R_AUTO, R_US, R_EU, R_AU, R_NZ, R_AR, R_BR, R_JP, R_CN, R_KR, R_TH, R_N };
-static const struct { const char *label; uint32_t freq; } REGIONS[R_N] = {
-	{ "AUTO",       0u },
-	{ "US 144.390", 14439000u },
-	{ "EU 144.800", 14480000u },
-	{ "AU 145.175", 14517500u },
-	{ "NZ 144.575", 14457500u },
-	{ "AR 144.930", 14493000u },
-	{ "BR 145.570", 14557000u },
-	{ "JP 144.660", 14466000u },
-	{ "CN 144.640", 14464000u },
-	{ "KR 144.620", 14462000u },
-	{ "TH 145.525", 14552500u },
+/* APRS frequency templates, ISO 3166-1 alpha-2 country code and band. AUTO follows the
+ * radio's REGION item (US 144.390, AU 145.175, else 144.800). VHF: aprs.world's 2026
+ * country table (144.390 Americas, 144.800 IARU R1, national channels of R3 and UY/PY
+ * 144.930, BR 145.570; AR per ENACOM 144.390 VHF and 430.930 UHF); PE and BO have no
+ * listed channel and use the Region 2 default 144.390. UHF where a national channel
+ * exists: IARU R1 432.500 (EU), IARU R1 432.500 also NL after 430.5125 was phased out,
+ * JARL 431.040 (JP), 439.100 (AU), 432.575 (NZ) and ENACOM 430.930 (AR). Kept as the
+ * frequency in FREQ_KEY. */
+enum { R_AUTO };
+static const struct { const char *iso, *label; uint32_t freq; } REGIONS[] = {
+	{ "AUTO", "AUTO",       0u },
+	/* VHF, 2 m */
+	{ "US",   "US 144.390", 14439000u },
+	{ "CA",   "CA 144.390", 14439000u },
+	{ "MX",   "MX 144.390", 14439000u },
+	{ "AR",   "AR 144.390", 14439000u },
+	{ "BO",   "BO 144.390", 14439000u },      /* Region 2 default, not listed separately */
+	{ "BR",   "BR 145.570", 14557000u },
+	{ "CL",   "CL 144.390", 14439000u },
+	{ "CO",   "CO 144.390", 14439000u },
+	{ "PE",   "PE 144.390", 14439000u },      /* Region 2 default, not listed separately */
+	{ "PY",   "PY 144.930", 14493000u },
+	{ "UY",   "UY 144.930", 14493000u },
+	{ "GB",   "GB 144.800", 14480000u },
+	{ "DE",   "DE 144.800", 14480000u },
+	{ "FR",   "FR 144.800", 14480000u },
+	{ "ES",   "ES 144.800", 14480000u },
+	{ "IT",   "IT 144.800", 14480000u },
+	{ "NL",   "NL 144.800", 14480000u },
+	{ "PL",   "PL 144.800", 14480000u },
+	{ "RU",   "RU 144.800", 14480000u },
+	{ "ZA",   "ZA 144.800", 14480000u },
+	{ "JP",   "JP 144.660", 14466000u },
+	{ "CN",   "CN 144.640", 14464000u },
+	{ "KR",   "KR 144.620", 14462000u },
+	{ "TH",   "TH 145.525", 14552500u },
+	{ "AU",   "AU 145.175", 14517500u },
+	{ "NZ",   "NZ 144.575", 14457500u },
+	/* UHF, 70 cm, where there is a channel */
+	{ "AR",   "AR 430.930", 43093000u },
+	{ "EU",   "EU 432.500", 43250000u },
+	{ "JP",   "JP 431.040", 43104000u },
+	{ "AU",   "AU 439.100", 43910000u },
+	{ "NZ",   "NZ 432.575", 43257500u },
 };
+#define R_N ((uint8_t)(sizeof REGIONS / sizeof REGIONS[0]))
 
 static AprsConf_t s_c;
+static uint8_t    s_opt = OPT_BLE, s_opt_kept = OPT_BLE;  /* OPT_* app options, kept in OPT_KEY */
+static bool       s_gps_link;            /* BT_Init(gps_rx_cb) has the serial link */
 static uint32_t   s_freq, s_freq_kept;   /* 10 Hz units, 0: the region's */
+static uint8_t    s_region, s_region_kept;  /* chosen REGIONS index (R_AUTO) or 0xFF custom */
 static uint32_t   s_old_freq;            /* the FREQ before editing the REGION row */
+static uint8_t    s_old_region;          /* the REGION index before editing it */
 static uint8_t    s_old;                 /* a choice row's value before UP/DOWN, for EXIT */
 static Vfo_t      s_vfo_was;
 static Heard_t    s_heard[HEARD_N];
-static uint8_t    s_n, s_sel, s_view, s_row, s_mode;
+static uint8_t    s_n, s_sel, s_view, s_row, s_mode;   /* s_mode: 0 Bell 202 1200/2200, 1 FFSK 1200/2400 */
+/* 1200/2200 receive: as TNC BLE's, the chip samples at 2400 (2 samples a bit) in ~2 kB windows and both sample
+ * streams are decoded here (NRZI, flags, stuffing, FCS); 1200/2400 keeps the firmware's own receive. */
+static uint8_t    s_os;                 /* 1: the app's own decoder is on (Bell 202) */
+static uint8_t    s_dxph;
+static uint16_t   s_dxlast;
+static uint32_t   s_dxms, s_flagms;
+static bool       s_rearm;              /* a frame was decoded: arm the receiver again for the next packet */
+#if DEBUGGING
+static uint16_t  *s_dbg;
+static uint16_t   s_dbg_n;
+#endif
+static void dx_reset(void);
+#define SY_FLAGS 0xFFFCu                /* two flags at 2 samples a bit (as TNC BLE receives them) */
+static void rx_start(void)
+{
+	s_os = s_mode ? 0u : 1u;
+	dx_reset();
+	FSKRX_Start(s_mode ? 1u : 0u);
+	FSKRX_SetSync(s_os ? SY_FLAGS : 0u, s_os ? SY_FLAGS : 0u);   /* 0: the firmware's own sync word */
+}
 static bool       s_redraw;
 static uint8_t    s_drawn = 0xFF;        /* the view drawn last: another one needs the whole screen */
 static char       s_say[22];
@@ -121,11 +199,38 @@ typedef struct {
 } Msg_t;
 static Msg_t    s_in[INBOX_N];           /* newest first */
 static uint8_t  s_in_n, s_read, s_mrow;  /* the one shown; the row: 0 TO, 1 TEXT, 2 SEND, then the messages */
+static uint8_t  s_confirm_alert, s_confirm_from_set, s_confirm_old;   /* alert/emergency confirmation */
 static char     s_to[10], s_text[TEXT_N + 1u], s_typed[TEXT_N + 1u];
-static uint8_t  s_m_seq, s_m_acked;      /* the number of the message sent; 0 not sent, 1 sent, 2 acknowledged, 3 rejected */
+static uint8_t  s_m_seq, s_m_acked;      /* 0 not sent, 1 sent, 2 acknowledged, 3 rejected, 4 failed */
+static uint32_t s_m_tx_ms, s_m_due_ms;  /* first send time and next retry time (gAppsUptimeMs) */
+static uint8_t  s_m_retries;             /* retries sent after the first transmission */
 static bool     s_m_new = true;          /* changed since it was sent */
+#define RETRY_FIRST_MS   30000u          /* first retry after 30 s */
+#define RETRY_EARLY_MS   60000u          /* then every 60 s through the first 5 min */
+#define RETRY_EARLY_END  300000u
+#define RETRY_LATE_MS    300000u         /* then every 5 min until about an hour */
+#define RETRY_GIVEUP_MS  3600000u
 static char     s_ack_to[10], s_ack_seq[6];
 static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0 = none waits */
+
+/* Pending inbox across the background mode -> foreground app hand-over. Shared app RAM is cleared when the app
+ * opens, and the storage API refuses saves from a background tick, so the inbox lives at a fixed offset in the
+ * scratch RAM (already claimed by this app's receive decoder), tagged and checksummed; when the app opens in the
+ * foreground it is copied into the app's own storage (PEND_KEY), from where it survives scratch reuse and power
+ * cycles. */
+#define PEND_MAGIC     0x50454E44u      /* "PEND" */
+#define PEND_SCRATCH_OFF 1024u          /* after the two Dx_t receive streams at the start of scratch */
+typedef struct {
+	uint32_t magic, crc;
+	uint8_t  n, pad[3];
+	Msg_t    m[INBOX_N];
+} Pend_t;
+static uint8_t *s_scratch;              /* gScratch while this app holds it (set by the receive decoder) */
+static bool     s_pend_dirty;           /* foreground: app storage is older than the inbox */
+static uint32_t s_pend_try;             /* SYSTEM_Ms of the last foreground save attempt */
+#define BLE_GUARD_MS 3000u              /* quiet time after the carrier before the BLE GPS link is used again */
+static bool     s_ble_seen;             /* the radio has been busy since start */
+static uint32_t s_ble_ms;               /* SYSTEM_Ms of the last radio activity (carrier, frame or TX) */
 
 /* BLE GPS position updates: the phone writes a line to the BLE serial link (BT_Init handler below); the fix is kept
  * in RAM only, the LAT/LON setting stays the static default in flash. */
@@ -146,14 +251,19 @@ static bool     s_gps_ok;                /* a BLE fix is in RAM */
 static int32_t  s_gps_lat, s_gps_lon;    /* 1/100 minute */
 static uint32_t s_gps_ms;                /* gAppsUptimeMs of the last fix */
 
-static uint8_t region_of_freq(void)       /* R_AUTO, a REGIONS index, or 0xFF custom */
+static uint8_t region_from_freq(uint32_t f)   /* R_AUTO, a REGIONS index, or 0xFF custom */
 {
-	if (!s_freq)
+	if (!f)
 		return R_AUTO;
 	for (unsigned i = 1; i < R_N; i++)
-		if (REGIONS[i].freq == s_freq)
+		if (REGIONS[i].freq == f)
 			return (uint8_t)i;
 	return 0xFFu;
+}
+
+static uint8_t region_of_freq(void)       /* the chosen template, kept when frequencies repeat */
+{
+	return s_region;
 }
 
 static uint32_t aprs_freq(void)          /* 10 Hz units */
@@ -174,13 +284,106 @@ static const StorageFeature_t *store(void)
 	return st && st->size >= sizeof *st ? st : 0;
 }
 
+static Pend_t *pend_scratch(void)
+{
+	return s_scratch ? (Pend_t *)(void *)(s_scratch + PEND_SCRATCH_OFF) : 0;
+}
+
+static uint32_t pend_hash(const Pend_t *p)
+{
+	const uint8_t *b = (const uint8_t *)p + 8u;
+	uint32_t h = 2166136261u;
+
+	for (unsigned i = 0; i < sizeof *p - 8u; i++) {
+		h ^= b[i];
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static bool pend_ok(const Pend_t *p)
+{
+	if (!p || p->magic != PEND_MAGIC || p->n > INBOX_N || p->crc != pend_hash(p))
+		return false;
+	for (unsigned i = 0; i < p->n; i++)
+		if (p->m[i].read > 1)
+			return false;
+	return true;
+}
+
+static void pend_write_scratch(void)
+{
+	Pend_t *p = pend_scratch();
+
+	if (!p)
+		return;
+	p->magic = PEND_MAGIC;
+	p->crc = 0;
+	p->n = s_in_n;
+	for (unsigned i = 0; i < INBOX_N; i++) {
+		if (i < s_in_n)
+			p->m[i] = s_in[i];
+		else {
+			static const Msg_t Z = { { 0 }, { 0 }, { 0 }, 0, false };
+			p->m[i] = Z;
+		}
+	}
+	p->crc = pend_hash(p);
+}
+
+static void pend_touch(void)
+{
+	pend_write_scratch();
+	if (!s_vmode)
+		s_pend_dirty = true;
+}
+
+static void pend_restore(void)
+{
+	Pend_t *p = pend_scratch();
+	const StorageFeature_t *st = store();
+	bool from_scratch = false;
+
+	if (!p)
+		return;
+	if (pend_ok(p))
+		from_scratch = true;
+	else {
+		if (!st || st->load(PEND_KEY, p, sizeof *p) != sizeof *p || !pend_ok(p))
+			return;
+	}
+	s_in_n = p->n;
+	for (unsigned i = 0; i < s_in_n; i++) {
+		s_in[i] = p->m[i];
+		if (s_in[i].t > gAppsUptimeMs)
+			s_in[i].t = gAppsUptimeMs;
+	}
+	if (from_scratch && st)
+		s_pend_dirty = true;            /* background inbox is newer than storage: save it now in foreground */
+}
+
+static void pend_flush(void)
+{
+	const StorageFeature_t *st;
+	Pend_t *p;
+
+	if (s_vmode || !s_pend_dirty)
+		return;
+	p = pend_scratch();
+	st = store();
+	if (p && st && st->save(PEND_KEY, p, sizeof *p) == sizeof *p)
+		s_pend_dirty = false;
+}
+
 static bool miles(void)
 {
 	uint8_t r = region_of_freq();
 
 	if (r == 0xFFu)                      /* a typed frequency: the radio's region decides */
 		return TXLOCK_Region() == REGION_US;
-	return r == R_AUTO ? TXLOCK_Region() == REGION_US : r == R_US;
+	if (r == R_AUTO)
+		return TXLOCK_Region() == REGION_US;
+	return REGIONS[r].iso[0] == 'U' && REGIONS[r].iso[1] == 'S' && !REGIONS[r].iso[2];
 }
 
 static uint32_t every_ms(void) { return (uint32_t)s_c.every * 600000u; }
@@ -346,16 +549,16 @@ static void gps_field_end(void)
 
 static void gps_line_end(void)
 {
-	bool ok = false;
+	bool ok = false, nmea = (s_opt & OPT_NMEA) != 0;
 	int32_t lat = 0, lon = 0;
 
 	if (s_gps_type == 1u) {
-		if (s_gps_haslat && s_gps_haslon) {
+		if (!nmea && s_gps_haslat && s_gps_haslon) {
 			lat = s_gps_flat;
 			lon = s_gps_flon;
 			ok = true;
 		}
-	} else if (s_gps_type == 2u || s_gps_type == 3u) {
+	} else if ((s_gps_type == 2u || s_gps_type == 3u) && nmea) {
 		bool fix = s_gps_type == 2u ? s_gps_stat == 'A' : s_gps_fq >= '1' && s_gps_fq <= '8';
 
 		if (fix && s_gps_haslat && s_gps_haslon
@@ -370,6 +573,10 @@ static void gps_line_end(void)
 		s_gps_lon = lon;
 		s_gps_ms = gAppsUptimeMs;
 		s_gps_ok = true;
+		if (s_opt & OPT_SAVEPOS) {       /* copy the fix into the LAT/LON settings */
+			s_c.lat = lat;
+			s_c.lon = lon;
+		}
 		if (s_vmode)
 			say("GPS UPDATED");      /* on the main screen: the mode has no list to show the age */
 		else
@@ -449,11 +656,53 @@ static void gps_clear(void)
 	s_gps_skip = false;
 }
 
+static void gps_link_off(void)
+{
+	if (!s_gps_link)
+		return;
+	if (BT_IsAvailable())
+		BT_Init(0);
+	s_gps_link = false;
+	gps_clear();
+}
+
+/* The radio is busy: transmitting, a carrier is open, or flags were just decoded. The BLE controller draws bursts
+ * that disturb the receiver and the transmitted audio, so the link is off for as long as this is true and for
+ * BLE_GUARD_MS after the last activity. */
+static bool radio_busy(void)
+{
+	if (RADIO_State() == RADIO_TX || RADIO_Carrier())
+		return true;
+	return s_os && s_flagms && SYSTEM_Ms() - s_flagms < 1500u;
+}
+
+static void ble_busy_mark(void)
+{
+	uint32_t now = SYSTEM_Ms();
+
+	s_ble_seen = true;
+	s_ble_ms = now ? now : 1u;
+	gps_link_off();
+}
+
 static void gps_poll(void)
 {
 	if (!BT_IsAvailable())
 		return;
+	if (radio_busy()) {
+		ble_busy_mark();
+		return;
+	}
+	if (s_ble_seen && (uint32_t)(SYSTEM_Ms() - s_ble_ms) < BLE_GUARD_MS) {
+		gps_link_off();
+		return;
+	}
+	if (!(s_opt & OPT_BLE)) {            /* BLE off in the settings: no serial link, no fixes */
+		gps_link_off();
+		return;
+	}
 	BT_Init(gps_rx_cb);                  /* also re-takes the handler from the core monitor */
+	s_gps_link = true;
 	if (s_gps_ovf)
 		gps_clear();
 	while (s_gps_t != s_gps_h) {
@@ -464,7 +713,7 @@ static void gps_poll(void)
 	}
 	/* A "$GPS,lat,lon" without the trailing newline (an intent client): commit once the line has gone idle. */
 	if (s_gps_line && s_gps_type == 1u && s_gps_field >= 2u && s_gps_fln
-	    && gAppsUptimeMs - s_gps_rx_ms >= 200u) {
+	    && !(s_opt & OPT_NMEA) && gAppsUptimeMs - s_gps_rx_ms >= 200u) {
 		gps_field_end();
 		gps_line_end();
 	}
@@ -474,6 +723,7 @@ static void gps_stop(void)
 {
 	if (BT_IsAvailable())
 		BT_Init(0);
+	s_gps_link = false;
 	gps_clear();
 }
 
@@ -550,7 +800,10 @@ static void title(void)
 	char f[12];
 
 	APPS_FormatMhz(f, aprs_freq());
-	UI_TitleBar(s_view >= V_SET ? "APRS SET" : s_view >= V_MSG ? "APRS MESSAGE" : "APRS", s_view >= V_MSG && s_view < V_SET ? "" : f);
+	if (s_view == V_CONFIRM)
+		UI_TitleBar("APRS ALERT", "");
+	else
+		UI_TitleBar(s_view >= V_SET ? "APRS SET" : s_view >= V_MSG ? "APRS MESSAGE" : "APRS", s_view >= V_MSG && s_view < V_SET ? "" : f);
 }
 
 /* The list: how many were heard, then a row each: call, what it sent, how far (or how long ago).
@@ -599,17 +852,31 @@ static void draw_list(void)
 		               on ? COLOR_TEXT : r < s_n && for_me(&e->h) ? COLOR_WARN : COLOR_TEXT, bg, 21);
 		ST7735S_FillRect(0, (uint8_t)(LIST_Y(r) + 9u), LCD_WIDTH, 2, bg);
 	}
-	if (unread()) {
+	o = put(b, "Callsign: ");
+	if (s_c.call[0])
+		(void)APRS_CallText(o, &s_c);
+	else
+		put(o, "NOT SET");
+	line(106, b, COLOR_WARN);
+	if (s_say_ms)
+		bottom("");                 /* the message said by the app, over the position line for a moment */
+	else if (unread()) {
 		put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
 		bottom(b);
-	} else {
-		o = APRS_CallText(b, &s_c);
-		if (s_gps_ok) {
-			o = put(o, " GPS ");
-			age_text(o, gAppsUptimeMs - s_gps_ms);
-		}
-		bottom(b);
-	}
+	} else if (s_gps_ok) {       /* our BLE position and its age, next to each other */
+		char l[12], *le = APRS_LonText(l, s_gps_lon), *ls = l;
+
+		o = APRS_LatText(b, s_gps_lat);
+		*o++ = '/';
+		if (*ls == '0')          /* DDDMM.mmW at 100 and up: the leading zero of DDD stays off */
+			ls++;
+		o = put(o, ls);
+		if (le - ls <= 8)
+			*o++ = ' ';
+		age_text(o, gAppsUptimeMs - s_gps_ms);
+		line(118, b, COLOR_INFO);
+	} else
+		line(118, "", COLOR_DIM);
 }
 
 static void text_rows(const char *t, unsigned r, uint16_t fg);
@@ -631,10 +898,22 @@ static void draw_detail(void)
 	line(15, b, COLOR_TEXT);
 	o = put(b, e->h.kind);
 	if (e->h.sym) {
+		char ov;
+		const char *nm = APRS_SymbolName(e->h.sym_table, e->h.sym, &ov);
 		o = put(o, " ICON ");
-		*o++ = e->h.sym_table;
-		*o++ = e->h.sym;
-		*o = 0;
+		if (nm && *nm) {
+			for (; *nm && (unsigned)(o - b) + (ov ? 2u : 0u) < 21u; nm++)
+				*o++ = *nm;
+			if (ov && (unsigned)(o - b) + 2u <= 21u) {
+				*o++ = ' ';
+				*o++ = ov;
+			}
+			*o = 0;
+		} else {
+			*o++ = e->h.sym_table;
+			*o++ = e->h.sym;
+			*o = 0;
+		}
 	}
 	line(ROW_Y(0), b, COLOR_INFO);
 	if (e->h.has_pos) {
@@ -676,10 +955,10 @@ static void text_rows(const char *t, unsigned r, uint16_t fg)
 
 static void draw_msg(void)
 {
-	static const char *const STATE[4] = { "", "SENT, NO ANSWER YET", "IT WAS RECEIVED", "IT WAS REFUSED" };
+	static const char *const STATE[5] = { "", "SENT, NO ANSWER YET", "IT WAS RECEIVED", "IT WAS REFUSED", "DELIVERY FAILED" };
 	char b[24], *o;
 
-	line(15, STATE[s_m_acked], s_m_acked == 2u ? COLOR_INFO : COLOR_DIM);
+	line(15, STATE[s_m_acked], s_m_acked == 2u ? COLOR_INFO : s_m_acked == 4u ? COLOR_WARN : COLOR_DIM);
 	o = put(b, "TO   ");
 	if (s_view == V_TYPE && s_mrow == 0)
 		TEXT_Line(&s_te, o, 12);
@@ -763,6 +1042,14 @@ static void set_value(char *o, unsigned row)
 	case S_LAT:    APRS_LatText(o, s_c.lat); break;
 	case S_LON:    APRS_LonText(o, s_c.lon); break;
 	case S_BEACON: put(o, EVERY_NAME[s_c.every & 3u]); break;
+	case S_BLE:    put(o, (s_opt & OPT_BLE) ? "ON" : "OFF"); break;
+	case S_FMT:    put(o, (s_opt & OPT_NMEA) ? "NMEA" : "$GPS"); break;
+	case S_SAVPOS: put(o, (s_opt & OPT_SAVEPOS) ? "YES" : "NO"); break;
+	case S_ALERT: {
+		static const char *const A[3] = { "OFF", "ALERT", "EMERGENCY" };
+		put(o, A[(s_opt & OPT_ALERT_MASK) >> OPT_ALERT_SHIFT]);
+		break;
+	}
 	default:       put(o, MODE_NAME[s_mode]); break;
 	}
 }
@@ -806,17 +1093,29 @@ static void edit_value(char *o, unsigned row)
 	}
 }
 
+#define SET_ROWS 8u
 static void draw_set(void)
 {
-	static const char *const LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
+	static const char *const LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE",
+	                                        "BLE", "FORMAT", "SAVEPOS", "ALERT" };
+	static uint8_t top;
 
 	title();                             /* the frequency in the title follows FREQ/REGION edits */
-	for (unsigned r = 0; r < S_N; r++) {
-		char b[24], *o = put(b, LABEL[r]);
-		uint16_t bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
-		uint16_t fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
-		uint8_t y = (uint8_t)(15u + 11u * r);
+	if (s_row < top)
+		top = s_row;
+	else if (s_row >= (unsigned)top + SET_ROWS)
+		top = (uint8_t)(s_row - SET_ROWS + 1u);
+	for (unsigned i = 0; i < SET_ROWS; i++) {
+		unsigned r = (unsigned)top + i;
+		char b[24], *o;
+		uint16_t bg, fg;
+		uint8_t y = (uint8_t)(15u + 11u * i);
 
+		if (r >= S_N)
+			break;
+		o = put(b, LABEL[r]);
+		bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
+		fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
 		o = pad(o, b, 8);
 		if (s_view == V_EDIT && r == s_row)
 			edit_value(o, r);
@@ -835,6 +1134,26 @@ static void draw_set(void)
 		bottom("UP/DN, THEN MENU");
 }
 
+static void draw_confirm(void)
+{
+	ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
+	title();
+	if (s_confirm_alert == ALERT_EMERGENCY) {
+		line(15, "EMERGENCY BEACON", COLOR_WARN);
+		line(30, "SENDS LOCATION WITH", COLOR_TEXT);
+		line(42, "!EMERGENCY! COMMENT", COLOR_TEXT);
+		line(54, "AND EMERGENCY SYMBOL.", COLOR_TEXT);
+		line(70, "ONLY FOR REAL DANGER!", COLOR_WARN);
+	} else {
+		line(15, "ALERT BEACON", COLOR_WARN);
+		line(30, "SENDS LOCATION WITH", COLOR_TEXT);
+		line(42, "!ALERT! COMMENT.", COLOR_TEXT);
+		line(54, "OTHERS MAY SEE IT", COLOR_TEXT);
+		line(70, "AND RESPOND OR ALERT.", COLOR_TEXT);
+	}
+	line(118, "MENU SEND EXIT CANCEL", COLOR_DIM);
+}
+
 static void draw(bool full)
 {
 	if (full) {                           /* the screen it opens on (the menu) is still there: clear it */
@@ -849,6 +1168,8 @@ static void draw(bool full)
 		draw_msg();
 	else if (s_view == V_READ)
 		draw_read();
+	else if (s_view == V_CONFIRM)
+		draw_confirm();
 	else
 		draw_set();
 }
@@ -952,6 +1273,7 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 	uint8_t  pid = gVfo.ptt_id;
 	bool ok;
 
+	ble_busy_mark();                       /* the GPS link goes off before the PA keys */
 	FSKRX_Stop();
 	gVfo.tx_tone = 0;
 	gVfo.ptt_id = 0;
@@ -964,7 +1286,8 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 	}
 	gVfo.tx_tone = tone;
 	gVfo.ptt_id = pid;
-	FSKRX_Start(s_mode);
+	rx_start();
+	ble_busy_mark();                       /* the quiet guard starts when our own carrier ends */
 	if (!ok) {
 		const char *why = RADIO_TxRefusal();
 		if (done)
@@ -977,22 +1300,51 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 	return true;
 }
 
-static void send_beacon(void)
+static uint8_t alert_mode(void)
+{
+	return (uint8_t)((s_opt & OPT_ALERT_MASK) >> OPT_ALERT_SHIFT);
+}
+
+static void confirm_alert(uint8_t a, uint8_t from_set, uint8_t old)
+{
+	s_confirm_alert = a;
+	s_confirm_from_set = from_set;
+	s_confirm_old = old;
+	s_say_ms = 0;
+	s_view = V_CONFIRM;
+	s_redraw = true;
+}
+
+static void send_beacon_alert(uint8_t a)
 {
 	uint8_t f[128];
 	AprsConf_t c = s_c;
 	unsigned n;
+	const char *prefix = a == ALERT_ALERT ? "!ALERT! " : a == ALERT_EMERGENCY ? "!EMERGENCY! " : 0;
 
 	if (s_gps_ok) {
 		c.lat = s_gps_lat;
 		c.lon = s_gps_lon;
 	}
-	n = APRS_BuildBeacon(&c, f, sizeof f);
 	s_beacon_ms = every_ms();
+	if (!c.call[0]) {
+		say("NO CALL SIGN SET");
+		return;
+	}
+	if (!c.lat && !c.lon) {               /* never send 0,0 when no position is set or supplied by BLE */
+		say("NO POSITION SET");
+		return;
+	}
+	n = APRS_BuildBeaconAlert(&c, prefix, a == ALERT_EMERGENCY, f, sizeof f);
 	if (!n)
 		say("NO CALL SIGN SET");
 	else
-		tx_frame(f, n, "BEACON SENT");
+		tx_frame(f, n, a == ALERT_EMERGENCY ? "EMERGENCY SENT" : a == ALERT_ALERT ? "ALERT SENT" : "BEACON SENT");
+}
+
+static void send_beacon(void)
+{
+	send_beacon_alert(alert_mode());
 }
 
 /* The message. A new one gets the next number; the same one again keeps it, so the other station knows it already. */
@@ -1013,8 +1365,50 @@ static void send_message(void)
 	n = APRS_BuildMessage(&s_c, s_to, s_text, seq, f, sizeof f);
 	if (!n)
 		say(!s_c.call[0] ? "NO CALL SIGN SET" : !s_text[0] ? "NO TEXT" : "NOT A CALL SIGN");
-	else if (tx_frame(f, n, "SENT"))
+	else if (tx_frame(f, n, "SENT")) {
 		s_m_acked = 1;
+		s_m_tx_ms = gAppsUptimeMs;
+		s_m_due_ms = gAppsUptimeMs + RETRY_FIRST_MS;
+		s_m_retries = 0;
+		s_redraw = true;
+	}
+}
+
+/* Repeat an unacknowledged message with the same number until ACK/REJ or timeout.
+ * APRS 1.2 chapter 14: repeated until acknowledged, cancelled or timed out; the
+ * de-facto schedule is immediate, after 30 s, every 60 s for the first 5 min,
+ * then every 5 min for about an hour. */
+static void message_retry(void)
+{
+	uint8_t f[160];
+	unsigned n;
+	char seq[3];
+	uint32_t elapsed = gAppsUptimeMs - s_m_tx_ms;
+
+	if (elapsed >= RETRY_GIVEUP_MS) {
+		s_m_acked = 4;
+		s_m_due_ms = 0;
+		s_redraw = true;
+		RADIO_Beep(500, 200);
+		return;
+	}
+	seq[0] = (char)('0' + s_m_seq / 10u);
+	seq[1] = (char)('0' + s_m_seq % 10u);
+	seq[2] = 0;
+	n = APRS_BuildMessage(&s_c, s_to, s_text, seq, f, sizeof f);
+	if (!n) {
+		s_m_acked = 4;
+		s_m_due_ms = 0;
+		s_redraw = true;
+		return;
+	}
+	if (tx_frame(f, n, 0)) {
+		s_m_retries++;
+		s_m_due_ms = gAppsUptimeMs + (elapsed >= RETRY_EARLY_END ? RETRY_LATE_MS : RETRY_EARLY_MS);
+		s_redraw = true;
+	} else {
+		s_m_due_ms = gAppsUptimeMs + 1000u;
+	}
 }
 
 static void send_ack(void)
@@ -1036,6 +1430,8 @@ static void reply_to(const char *call)
 		put(s_to, call);
 		s_m_new = true;
 		s_m_acked = 0;
+		s_m_due_ms = 0;
+		s_m_retries = 0;
 	}
 }
 
@@ -1058,6 +1454,8 @@ static void type_key(KEY_Code_t k)
 	put(s_mrow ? s_text : s_to, s_typed);
 	s_m_new = true;
 	s_m_acked = 0;
+	s_m_due_ms = 0;
+	s_m_retries = 0;
 	if (s_mrow < 2u)
 		s_mrow++;                        /* TO, TEXT, SEND: MENU goes on */
 }
@@ -1067,6 +1465,7 @@ static void read_message(uint8_t i)
 	s_read = i;
 	s_in[i].read = true;
 	s_view = V_READ;
+	pend_touch();
 }
 
 /* a message or an answer to us */
@@ -1078,6 +1477,7 @@ static void message(const AprsHeard_t *h)
 	if (h->kind[0] != 'M') {             /* ACK, REJ: of the one just sent, by the station it went to */
 		if (s_m_acked && same(h->from, s_to) && same(h->seq, seq)) {
 			s_m_acked = h->kind[0] == 'A' ? 2u : 3u;
+			s_m_due_ms = 0;
 			say(h->kind[0] == 'A' ? "MESSAGE RECEIVED" : "MESSAGE REFUSED");
 			RADIO_Beep(1500, 60);
 		}
@@ -1106,6 +1506,7 @@ static void message(const AprsHeard_t *h)
 		read_message(0);
 	if (s_mrow > 2u && s_mrow < 2u + s_in_n)
 		s_mrow++;
+	pend_touch();                        /* the inbox survives the background -> app hand-over */
 	if (s_vmode) {                       /* the main screen: who, and the envelope; read when the app is opened */
 		char b[22];
 		put(put(b, "MSG FROM "), h->from);
@@ -1144,6 +1545,7 @@ static void heard(const uint8_t *frame, unsigned len)
 	char me[10];
 	AprsHeard_t h;
 
+	ble_busy_mark();                       /* a frame decoded: keep the BLE link off and restart the guard */
 	if (!AX25_ToText(frame, len, text, sizeof text))
 		return;
 	MON_Event("aprs", text);
@@ -1190,6 +1592,219 @@ static void heard(const uint8_t *frame, unsigned len)
 	s_redraw = true;
 }
 
+/* ---- 1200/2200 receive (see "The firmware writes its own REG_72..." below) */
+#define DX_MAX   332u                   /* longest frame kept, FCS included */
+typedef struct {
+	uint8_t  lvl, ones, ok;
+	uint16_t nb;                        /* bits collected since the last flag */
+	uint8_t  buf[DX_MAX];
+} Dx_t;
+static Dx_t    *s_dx;                   /* [4] in the scratch RAM, 0 if there is no room */
+static uint32_t s_wstart, s_quiet;      /* window start, last carrier */
+
+static void dx_reset(void)
+{
+	if (!s_dx) {
+		uint32_t len = 0;
+		uint8_t *m = SCRATCH_Get(&len);
+		if (!m || len < 2u * sizeof(Dx_t))
+			return;
+		s_dx = (Dx_t *)m;
+		if (len >= PEND_SCRATCH_OFF + sizeof(Pend_t))
+			s_scratch = m;
+	}
+	for (unsigned k = 0; k < 2u; k++) {
+		s_dx[k].ones = 0;
+		s_dx[k].ok = 0;
+		s_dx[k].nb = 0;
+	}
+	s_dxph = 0;
+}
+
+/* CRC-16/X.25, low byte first on the air: the core's AX25_Fcs is not in the app API. */
+static uint16_t ax25_fcs(const uint8_t *p, unsigned n)
+{
+	uint16_t crc = 0xFFFFu;
+
+	while (n--) {
+		crc ^= *p++;
+		for (int k = 0; k < 8; k++)
+			crc = (crc & 1u) ? (uint16_t)((crc >> 1) ^ 0x8408u) : (uint16_t)(crc >> 1);
+	}
+	return (uint16_t)~crc;
+}
+
+static void dx_frame(Dx_t *x, unsigned nbytes)
+{
+	uint16_t f;
+	uint32_t now;
+
+	if (nbytes < 18u)
+		return;
+	f = ax25_fcs(x->buf, nbytes - 2u);
+	if (f != (uint16_t)(x->buf[nbytes - 2u] | (x->buf[nbytes - 1u] << 8)))
+		return;
+	now = SYSTEM_Ms();
+	if (f == s_dxlast && now - s_dxms < 3000u)
+		return;                         /* the other stream's copy */
+	s_dxlast = f;
+	s_dxms = now;
+	heard(x->buf, nbytes - 2u);
+	s_rearm = true;
+}
+
+static void dx_bit(Dx_t *x, uint8_t bit)
+{
+	if (bit) {
+		if (x->ones < 7u)
+			x->ones++;
+		if (x->ones >= 7u) {
+			x->ok = 0;              /* 7 ones: not a frame, wait for a flag */
+			return;
+		}
+		if (x->ok) {
+			if (x->nb >= DX_MAX * 8u) {
+				x->ok = 0;
+				return;
+			}
+			if (!(x->nb & 7u))
+				x->buf[x->nb >> 3] = 0;
+			x->buf[x->nb >> 3] |= (uint8_t)(1u << (x->nb & 7u));
+			x->nb++;
+		}
+		return;
+	}
+	if (x->ones == 5u) {                /* a stuffed 0 */
+		x->ones = 0;
+		return;
+	}
+	if (x->ones == 6u) {                /* a flag: what came before it is a frame, if it fits */
+		if (x->ok && x->nb == 7u)
+			s_flagms = SYSTEM_Ms();  /* flag right after flag: a preamble or a frame's end */
+		if (x->ok && x->nb >= 7u && !((x->nb - 7u) & 7u))
+			dx_frame(x, (x->nb - 7u) >> 3);
+		x->ok = 1;
+		x->nb = 0;
+		x->ones = 0;
+		return;
+	}
+	x->ones = 0;
+	if (x->ok) {
+		if (x->nb >= DX_MAX * 8u) {
+			x->ok = 0;
+			return;
+		}
+		if (!(x->nb & 7u))
+			x->buf[x->nb >> 3] = 0;
+		x->nb++;
+	}
+}
+
+static void dx_sample(uint8_t lv)
+{
+	unsigned p = s_dxph;
+	Dx_t *x = &s_dx[p];
+	uint8_t bit = (uint8_t)(lv == x->lvl);   /* NRZI: no change = 1 */
+
+	if (++s_dxph > s_os)
+		s_dxph = 0;
+	x->lvl = lv;
+	dx_bit(x, bit);
+}
+
+static void dx_word(uint16_t w)
+{
+	uint8_t b[2] = { (uint8_t)w, (uint8_t)(w >> 8) };   /* low byte first on air, its high bit first */
+	for (unsigned i = 0; i < 2u; i++)
+		for (int k = 7; k >= 0; k--)
+			dx_sample((uint8_t)((b[i] >> k) & 1u));
+}
+
+/* The firmware writes its own REG_72 (1200 bit clock) and REG_5D (250-byte window) at every arm: put ours in then and
+ * restart the receive FIFO. Never mid-window: once our long window is set this is a no-op until the next arm. */
+static void rx_patch(void)
+{
+	uint16_t r = BK4819_ReadRegister(0x58), r59;
+	uint16_t d = BK4819_ReadRegister(0x5D), c = BK4819_ReadRegister(0x72);
+
+	if (!s_os || !(r & 1u))
+		return;                         /* not ours, or FSK receive not on */
+	if ((d & 0x00E0u) == 0x00E0u && c == 24778u)
+		return;
+	r59 = (uint16_t)(BK4819_ReadRegister(0x59) & 0x00FFu);
+	BK4819_WriteRegister(0x72, 24778u);  /* 2400: two samples a bit */
+	BK4819_WriteRegister(0x5D, (uint16_t)(d | 0x00E0u));
+	BK4819_WriteRegister(0x59, (uint16_t)(0x4000u | r59));
+	BK4819_WriteRegister(0x59, (uint16_t)(0x1000u | r59));
+}
+
+/* A window ends after its 2042 bytes (6.8 s) wherever it is, maybe in a frame; the next one starts at the next sync, and
+ * the chip finds none while a strong signal is on. So a window over 5 s old is restarted early in a quiet moment: no
+ * squelch for 300 ms and no flag pair in the decoder for 1 s. */
+static void win_tick(void)
+{
+	uint32_t now = SYSTEM_Ms();
+
+	if (RADIO_Carrier())
+		s_quiet = now;
+	if (!s_os || now - s_wstart < 5000u || now - s_quiet < 300u || now - s_flagms < 1000u)
+		return;
+	s_wstart = now;
+	s_quiet = now;
+	FSKRX_Start(s_mode ? 1u : 0u);       /* rx_patch follows on this tick, as RNS TNC does */
+}
+
+/* feed the app's decoder with the words the chip took since the last tick */
+static void raw_stream(void)
+{
+	static uint16_t lw, ls;
+	const FskRxStat_t *st = FSKRX_Stat();
+	uint16_t w[FSKRX_RAW];
+	unsigned n, d, i;
+
+	if (!st)
+		return;
+	if (st->syncs != ls) {
+		ls = st->syncs;
+		s_wstart = SYSTEM_Ms();
+		dx_reset();                     /* a new window: the samples start over */
+#if DEBUGGING
+		if (!s_dbg) {
+			uint32_t dl = 0;
+			uint8_t *dm = SCRATCH_Get(&dl);
+			if (dm && dl >= 4096u)
+				s_dbg = (uint16_t *)(dm + 2048);
+		}
+		s_dbg_n = 0;
+#endif
+	}
+	d = (uint16_t)(st->words - lw);
+	if (!d)
+		return;
+	lw = st->words;
+	n = FSKRX_Raw(w);
+	if (d > n) {                        /* fell behind: what is left is not contiguous */
+		dx_reset();
+		d = n;
+	}
+	if (s_os && s_dx)
+		for (i = n - d; i < n; i++) {
+#if DEBUGGING
+			if (s_dbg && s_dbg_n < 1024u)
+				s_dbg[s_dbg_n++] = w[i];
+#endif
+			dx_word(w[i]);
+		}
+}
+
+static void rx_rearm(void)
+{
+	if (!s_rearm)
+		return;
+	s_rearm = false;
+	rx_start();                           /* ready for the next packet at once, not after the 5 s window */
+}
+
 /* The acknowledgement and the timed beacon, both only when nobody else is on the channel. beacon: it may go now (the app:
  * only on the list, not while something is typed) */
 static void timers(bool beacon)
@@ -1215,6 +1830,34 @@ static void timers(bool beacon)
 		else
 			send_beacon();
 	}
+	if (!s_vmode && s_m_acked == 1 && s_m_due_ms && (int32_t)(gAppsUptimeMs - s_m_due_ms) >= 0
+	    && RADIO_State() != RADIO_TX && !RADIO_Carrier())
+		message_retry();
+}
+
+
+/* APRS is 1200/2200 AFSK: the radio has to stay in WIDE FM while the app uses it (the narrow filter cuts the 2200 Hz
+ * tone). Set it before any use and check the chip's filter register; put it back if the radio changed it. */
+static void wide_set(void)
+{
+	bool ch = false;
+
+	if (gVfo.narrow || gVfo.wfm) {
+		gVfo.narrow = false;
+		gVfo.wfm = false;
+		ch = true;
+	}
+	if (gVfo.mod != MOD_FM) {
+		gVfo.mod = MOD_FM;
+		ch = true;
+	}
+	if (ch)
+		RADIO_Apply();
+	if (BK4819_ReadRegister(0x43) != 0x3028) {   /* BK4819_SetFilterBandwidth: the wide FM filter */
+		RADIO_Apply();
+		if (BK4819_ReadRegister(0x43) != 0x3028)
+			BK4819_WriteRegister(0x43, 0x3028);
+	}
 }
 
 /* ------------------------------------------------------------------ as a mode of the main screen */
@@ -1234,6 +1877,8 @@ static void vm_end(void)
 	if (!s_vmode)
 		return;
 	gps_stop();
+	if (s_os)
+		FSKRX_SetSync(0, 0);
 	FSKRX_Stop();
 	RADIO_Apply();
 	s_vmode = false;
@@ -1249,7 +1894,14 @@ static void vm_tick(bool run)
 		return;
 	}
 	gps_poll();
-	if ((n = FSKRX_Poll(&f)) != 0)
+	if (s_os) {
+		for (unsigned k = 0; k < 8u; k++)
+			(void)FSKRX_Poll(&f);
+		win_tick();
+		rx_patch();
+		raw_stream();
+		rx_rearm();
+	} else if ((n = FSKRX_Poll(&f)) != 0)
 		heard(f, n);
 	timers(true);
 	vm_regs();                           /* one register read a tick */
@@ -1262,14 +1914,22 @@ static void start(bool fresh)
 
 	APP_AprsConf(p);
 	APRS_Unpack(p, &s_c);
+	{
+		const StorageFeature_t *st = store();
+		uint8_t o = 0;
+
+		s_opt = st && st->load(OPT_KEY, &o, sizeof o) == sizeof o ? (uint8_t)(o & 0x1Fu) : OPT_BLE;
+		s_opt_kept = s_opt;
+	}
 	if (fresh || !s_beacon_ms || s_beacon_ms > every_ms())
 		s_beacon_ms = every_ms();        /* as a mode: kept while it stops and starts again */
 	s_last = gAppsUptimeMs;
-	FSKRX_Start(s_mode);
+	rx_start();
 }
 
 static void vm_start(void)
 {
+	wide_set();
 	vm_regs();
 	start(false);
 	gps_clear();
@@ -1284,6 +1944,16 @@ static uint8_t choice(int by)
 	case S_SSID:   return s_c.ssid = (uint8_t)((s_c.ssid + 16 + by) & 15);
 	case S_ICON:   return s_c.icon = (uint8_t)((s_c.icon + (int)APRS_ICONS + by) % (int)APRS_ICONS);
 	case S_BEACON: return s_c.every = (uint8_t)((s_c.every + 4 + by) & 3);
+	case S_BLE:    if (by) s_opt ^= OPT_BLE; return (s_opt & OPT_BLE) != 0;
+	case S_FMT:    if (by) s_opt ^= OPT_NMEA; return (s_opt & OPT_NMEA) != 0;
+	case S_SAVPOS: if (by) s_opt ^= OPT_SAVEPOS; return (s_opt & OPT_SAVEPOS) != 0;
+	case S_ALERT: {
+		uint8_t a = (uint8_t)((s_opt & OPT_ALERT_MASK) >> OPT_ALERT_SHIFT);
+		if (by)
+			a = (uint8_t)((a + 3u + by) % 3u);
+		s_opt = (uint8_t)((s_opt & ~OPT_ALERT_MASK) | (a << OPT_ALERT_SHIFT));
+		return a;
+	}
 	case S_REGION: {
 		uint8_t r = region_of_freq();
 		int idx = r == 0xFFu ? 0 : (int)r;
@@ -1294,6 +1964,7 @@ static uint8_t choice(int by)
 				idx += R_N;
 			else if (idx >= R_N)
 				idx -= R_N;
+			s_region = (uint8_t)idx;
 			s_freq = REGIONS[idx].freq;
 		}
 		return (uint8_t)idx;
@@ -1301,7 +1972,7 @@ static uint8_t choice(int by)
 	default:
 		if (by) {
 			s_mode ^= 1u;
-			FSKRX_Start(s_mode);
+			rx_start();
 		}
 		return s_mode;
 	}
@@ -1314,6 +1985,7 @@ static void edit_start(void)
 	s_view = V_EDIT;
 	s_ed_n = 0;
 	s_old_freq = s_freq;
+	s_old_region = s_region;
 	if (!typed_row())
 		s_old = choice(0);
 	else if (s_row == S_CALL) {
@@ -1340,6 +2012,7 @@ static void edit_done(void)
 			}
 		}
 		s_freq = f;                          /* none typed: the region's again */
+		s_region = region_from_freq(s_freq);
 	} else if (s_row == S_CALL) {
 		char cs[7];
 		uint8_t ss;
@@ -1388,17 +2061,28 @@ static void edit_key(KEY_Code_t k)
 	if (!typed_row()) {
 		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN)
 			(void)choice(k == KEY_ACT_UP ? 1 : -1);
-		else if (k == KEY_ACT_MENU)
-			s_view = V_SET;
-		else if (k == KEY_ACT_EXIT) {        /* as it was */
+		else if (k == KEY_ACT_MENU) {
+			uint8_t a = alert_mode();
+			if (s_row == S_ALERT && a && a != s_old)
+				confirm_alert(a, 1, s_old);
+			else
+				s_view = V_SET;
+		} else if (k == KEY_ACT_EXIT) {        /* as it was */
 			if (s_row == S_SSID)
 				s_c.ssid = s_old;
 			else if (s_row == S_ICON)
 				s_c.icon = s_old;
 			else if (s_row == S_BEACON)
 				s_c.every = s_old;
-			else if (s_row == S_REGION)
+			else if (s_row == S_REGION) {
 				s_freq = s_old_freq;
+				s_region = s_old_region;
+			}
+			else if (s_row == S_BLE || s_row == S_FMT || s_row == S_SAVPOS) {
+				if (choice(0) != s_old)
+					(void)choice(1);
+			} else if (s_row == S_ALERT)
+				s_opt = (uint8_t)((s_opt & ~OPT_ALERT_MASK) | (s_old << OPT_ALERT_SHIFT));
 			else if (s_mode != s_old)
 				(void)choice(1);
 			s_view = V_SET;
@@ -1519,9 +2203,33 @@ static bool mon(const char *a)
 		}
 		return true;
 	}
+	if (mword(&a, "dump")) {
+		o = put(b, "@dbg ");
+		o = APPS_PutInt(o, s_dbg_n);
+		*o = 0;
+		MON_Line(b);
+		for (unsigned i = 0; s_dbg && i < s_dbg_n; ) {
+			o = put(b, "@");
+			for (unsigned k = 0; k < 24u && i < s_dbg_n; k++, i++) {
+				o = ph(o, s_dbg[i], 4);
+				*o++ = ' ';
+			}
+			*o = 0;
+			MON_Line(b);
+		}
+		return true;
+	}
+	if (mword(&a, "fw")) {            /* TEMP: the firmware's own mode 0 decoder, no patch */
+		s_mode = 0;
+		s_os = 0;
+		FSKRX_Start(0);
+		dx_reset();
+		s_redraw = true;
+		return true;
+	}
 	if (mword(&a, "mode")) {
 		s_mode = (uint8_t)(mhex(&a) & 1u);
-		FSKRX_Start(s_mode);
+		rx_start();
 		s_redraw = true;
 		return true;
 	}
@@ -1531,7 +2239,7 @@ static bool mon(const char *a)
 		return true;
 	}
 	if (mword(&a, "restart")) {
-		FSKRX_Start(s_mode);
+		rx_start();
 		return true;
 	}
 	if (mword(&a, "beacon")) {
@@ -1582,7 +2290,7 @@ static bool mon(const char *a)
 		heard(f, n - 2u);
 		return true;
 	}
-	MON_Line("@app: stat raw mode N sync HHHH LLLL restart beacon conf heard TNC2");
+	MON_Line("@app: stat raw dump mode N fw sync HHHH LLLL restart beacon conf heard TNC2");
 	return mword(&a, "help");
 }
 #endif
@@ -1597,9 +2305,15 @@ static void enter(void)
 	{
 		const StorageFeature_t *st = store();
 		uint32_t f = 0;
+		uint8_t r = R_AUTO;
 
 		s_freq = st && st->load(FREQ_KEY, &f, sizeof f) == sizeof f ? f : 0;
 		s_freq_kept = s_freq;
+		if (st && st->load(REGION_KEY, &r, sizeof r) == sizeof r && (r < R_N || r == 0xFFu))
+			s_region = r;
+		else
+			s_region = region_from_freq(s_freq);
+		s_region_kept = s_region;
 	}
 	s_vfo_was = gVfo;
 	APP_HoldSaves(true);
@@ -1611,8 +2325,10 @@ static void enter(void)
 	gVfo.mod = MOD_FM;
 	gVfo.ptt_id = 0;
 	RADIO_Apply();
+	wide_set();
 	start(true);
 	gps_clear();
+	pend_restore();
 #if DEBUGGING
 	gMonApp = mon;
 #endif
@@ -1621,6 +2337,13 @@ static void enter(void)
 	s_say_ms = 0;
 	s_redraw = true;
 	s_drawn = 0xFF;
+	if (unread()) {                      /* a message taken in the background: show it at once */
+		unsigned i = 0;
+		while (i < s_in_n && s_in[i].read)
+			i++;
+		if (i < s_in_n)
+			read_message((uint8_t)i);
+	}
 }
 
 static void leave(void)
@@ -1632,7 +2355,10 @@ static void leave(void)
 			vm_end();
 		return;
 	}
+	pend_flush();                        /* foreground: keep the inbox in app storage */
 	gps_stop();
+	if (s_os)
+		FSKRX_SetSync(0, 0);             /* give the firmware its own sync word back */
 	FSKRX_Stop();
 #if DEBUGGING
 	gMonApp = 0;
@@ -1644,6 +2370,14 @@ static void leave(void)
 	APP_SetAprsConf(p);
 	if (s_freq != s_freq_kept && store())
 		(void)store()->save(FREQ_KEY, &s_freq, sizeof s_freq);
+	if (s_region != s_region_kept && store()) {
+		(void)store()->save(REGION_KEY, &s_region, sizeof s_region);
+		s_region_kept = s_region;
+	}
+	if (s_opt != s_opt_kept && store()) {
+		(void)store()->save(OPT_KEY, &s_opt, sizeof s_opt);
+		s_opt_kept = s_opt;
+	}
 }
 
 static AppsResult_t key(KEY_Code_t k)
@@ -1654,6 +2388,26 @@ static AppsResult_t key(KEY_Code_t k)
 	}
 	if (s_view == V_TYPE) {
 		type_key(k);
+		s_redraw = true;
+		return APPS_STAY;
+	}
+	if (s_view == V_CONFIRM) {
+		if (k == KEY_ACT_MENU) {
+			uint8_t a = s_confirm_alert;
+			uint8_t from_set = s_confirm_from_set;
+			s_confirm_alert = 0;
+			if (from_set)
+				s_view = V_SET;
+			else {
+				s_view = V_LIST;
+				send_beacon_alert(a);
+			}
+		} else if (k == KEY_ACT_EXIT) {
+			if (s_confirm_from_set)
+				s_opt = (uint8_t)((s_opt & ~OPT_ALERT_MASK) | (s_confirm_old << OPT_ALERT_SHIFT));
+			s_confirm_alert = 0;
+			s_view = s_confirm_from_set ? V_SET : V_LIST;
+		}
 		s_redraw = true;
 		return APPS_STAY;
 	}
@@ -1700,7 +2454,7 @@ static AppsResult_t key(KEY_Code_t k)
 			if (gVfo.freq != aprs_freq()) {
 				gVfo.freq = aprs_freq();
 				RADIO_Apply();
-				FSKRX_Start(s_mode);
+				rx_start();
 			}
 		} else if (k == KEY_ACT_UP)
 			s_row = (uint8_t)((s_row + S_N - 1u) % S_N);
@@ -1740,11 +2494,19 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_2) {
 		s_view = V_MSG;
 		s_mrow = unread() ? 3u : s_to[0] ? 1u : 0u;
-	} else if (k == KEY_1)
-		send_beacon();
+	} else if (k == KEY_1) {
+		uint8_t a = alert_mode();
+		if (a)
+			confirm_alert(a, 0, 0);
+		else
+			send_beacon_alert(ALERT_OFF);
+	} else if (k == KEY_3)
+		confirm_alert(ALERT_ALERT, 0, 0);
+	else if (k == KEY_4)
+		confirm_alert(ALERT_EMERGENCY, 0, 0);
 	else if (k == KEY_0) {
 		s_mode ^= 1u;
-		FSKRX_Start(s_mode);
+		rx_start();
 		say(s_mode ? "RX 1200/2400" : "RX 1200/2200");
 	}
 	s_redraw = true;
@@ -1757,8 +2519,18 @@ static AppsResult_t tick(bool full)
 	unsigned n;
 
 	gps_poll();
-	n = FSKRX_Poll(&f);
-	if (n)
+	if (!s_vmode && s_pend_dirty && (!s_pend_try || gAppsUptimeMs - s_pend_try >= 1000u)) {
+		s_pend_try = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+		pend_flush();                    /* storage rate-limits itself to one save every 5 s */
+	}
+	if (s_os) {                         /* Bell 202: the app's own decoder reads the samples */
+		for (unsigned k = 0; k < 8u; k++)
+			(void)FSKRX_Poll(&f);
+		win_tick();
+		rx_patch();
+		raw_stream();
+		rx_rearm();
+	} else if ((n = FSKRX_Poll(&f)) != 0)
 		heard(f, n);
 #if DEBUGGING
 	{
@@ -1779,7 +2551,8 @@ static AppsResult_t tick(bool full)
 			s_redraw = true;
 	}
 	timers(s_view == V_LIST);
-	if (full || s_redraw || s_drawn != s_view) {
+	if ((full || s_redraw || s_drawn != s_view) && !(s_os && (RADIO_Carrier() || SYSTEM_Ms() - s_flagms < 1500u))) {
+		/* no full redraw (~80 ms) while a transmission is being decoded: the FSK FIFO would overflow (as RNS TNC) */
 		draw(full || (s_drawn != s_view && s_view <= V_DETAIL) || (s_drawn >= V_SET) != (s_view >= V_SET) || (s_drawn >= V_MSG) != (s_view >= V_MSG));   /* the title */
 		s_drawn = s_view;
 		s_redraw = false;
@@ -1788,4 +2561,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("APRS", enter, key, tick, leave, false, false,
-	"UP/DN  PICK\nMENU  DETAILS\n1  SEND BEACON\n2  MESSAGES\n*  SETTINGS\n0  RX MODE\nEXIT  LEAVE\nIN SETTINGS:\nMENU  PICK OR KEEP\nUP/DN  CHANGE\n*  N/S OR E/W", 0);
+	"UP/DN  PICK\nMENU  DETAILS\n1  BEACON\n2  MESSAGES\n3  ALERT BEACON\n4  EMERGENCY BEACON\n*  SETTINGS\n0  RX MODE\nEXIT  LEAVE\nIN SETTINGS:\nMENU  PICK OR KEEP\nUP/DN  CHANGE\n*  N/S OR E/W", 0);

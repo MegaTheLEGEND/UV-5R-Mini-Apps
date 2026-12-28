@@ -70,7 +70,7 @@
 #include "radio/fskrx.h"
 #include "app/scratch.h"
 
-#define APP_VERSION "0.5"
+#define APP_VERSION "0.6"
 
 #define AFSK_MARK_HZ  1200u                   /* Bell 202: mark 1200 Hz, space 2200 Hz */
 #define AFSK_SPACE_HZ 2200u

@@ -11,6 +11,7 @@ typedef struct {
 	uint8_t  opts;              // bit 7 emergency, bit 6 encrypted
 	bool     known;             // opts and src are (an update has neither)
 	uint32_t src, freq, at;     // freq in 10 Hz, 0: its band is not known yet; at: ms of the last word of it
+	uint8_t  slots, slot;       // of its channel: 1, or more with TDMA (Phase 2), and which of them the call is in
 } P25Call_t;
 
 typedef struct {

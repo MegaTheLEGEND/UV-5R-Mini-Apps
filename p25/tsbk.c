@@ -24,11 +24,13 @@ static uint32_t freq(uint16_t ch)                  // a channel's frequency in 1
 
 static void call(uint16_t tg, uint16_t ch, bool known, uint8_t opts, uint32_t src, uint32_t now)
 {
-	P25Call_t c = { tg, opts, known, src, freq(ch), now };
+	P25Call_t c = { tg, opts, known, src, freq(ch), now, s_band[ch >> 12].slots, 0 };
 	unsigned i = 0;
 
 	if (!tg)
 		return;
+	if (c.slots)
+		c.slot = (uint8_t)((ch & 0xFFFu) % c.slots);
 	gP25.grants++;
 	while (i < P25_CALLS - 1u && gP25.call[i].tg != tg)
 		i++;

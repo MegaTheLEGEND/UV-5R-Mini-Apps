@@ -1,0 +1,14 @@
+{
+  "name": "MORSE KOCH",
+  "title": "Morse Koch Trainer",
+  "version": "1.1",
+  "author": "@BorisTheSpidr",
+  "category": "Tools",
+  "description": "Learn Morse by ear with guided 15-minute lessons. Start with K and M, practise quick recognition, then copy continuous groups. Requires the 48 KiB slot.",
+  "news": "Guided lessons, timed drills, group copy and error history.",
+  "source": "koch.c",
+  "picture": "koch.png",
+  "needs": "SYS_FEATURE_STORE",
+  "system": "1.0.25",
+  "warning": "VFO audio is muted while the trainer is open. Exit to hear calls. Start at low volume."
+}
