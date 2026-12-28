@@ -1,0 +1,9 @@
+{
+  "name": "CUSTOM SETUP",
+  "title": "Custom Setup",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "A setup menu for idle Matrix timing, animation speed, night-vision color and VFO step, with an about screen.",
+  "source": "customsetup.c",
+  "picture": "customsetup.png"
+}

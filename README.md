@@ -15,6 +15,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
+| [CUSTOM SETUP](customsetup) | idle Matrix timing, animation speed, night-vision color and VFO step settings, plus an about screen | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes | Digital |
 | [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; needs the receive-audio wire | Listen |
 | [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; needs the receive-audio wire | Listen |
