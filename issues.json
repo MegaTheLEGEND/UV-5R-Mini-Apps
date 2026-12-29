@@ -1,12 +1,12 @@
 {
  "installs": {
-  "again": 198,
+  "again": 206,
   "new-nrf-v0.26": 23,
   "new-nrf-v0.27": 81,
-  "new-nrfb-v0.04": 21,
-  "new-nrfb-v0.05": 172,
-  "update-nrf": 70,
-  "update-nrfb": 140
+  "new-nrfb-v0.04": 23,
+  "new-nrfb-v0.05": 179,
+  "update-nrf": 71,
+  "update-nrfb": 143
  },
  "apps": {
   "APRS": {
