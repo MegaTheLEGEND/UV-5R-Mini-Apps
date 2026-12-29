@@ -1,12 +1,12 @@
 {
  "installs": {
-  "again": 159,
-  "new-nrf-v0.26": 18,
-  "new-nrf-v0.27": 72,
-  "new-nrfb-v0.04": 20,
-  "new-nrfb-v0.05": 149,
-  "update-nrf": 52,
-  "update-nrfb": 126
+  "again": 198,
+  "new-nrf-v0.26": 23,
+  "new-nrf-v0.27": 81,
+  "new-nrfb-v0.04": 21,
+  "new-nrfb-v0.05": 172,
+  "update-nrf": 70,
+  "update-nrfb": 140
  },
  "apps": {
   "APRS": {
@@ -22,7 +22,7 @@
    "works": {}
   },
   "FM RADIO": {
-   "open": 1,
+   "open": 0,
    "works": {}
   },
   "LOCKEE": {
@@ -42,7 +42,7 @@
    }
   },
   "PAGER": {
-   "open": 2,
+   "open": 1,
    "works": {}
   },
   "SIMPLE HOME": {
