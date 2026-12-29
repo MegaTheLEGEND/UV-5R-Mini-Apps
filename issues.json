@@ -1,0 +1,33 @@
+{
+ "installs": {
+  "again": 5,
+  "new-nrf-v0.26": 2,
+  "new-nrf-v0.27": 4,
+  "new-nrfb-v0.04": 0,
+  "new-nrfb-v0.05": 9,
+  "update-nrf": 3,
+  "update-nrfb": 4
+ },
+ "apps": {
+  "APRS": {
+   "open": 0,
+   "works": {}
+  },
+  "CW BEACON": {
+   "open": 1,
+   "works": {}
+  },
+  "LOCKEE": {
+   "open": 1,
+   "works": {}
+  },
+  "PAGER": {
+   "open": 1,
+   "works": {}
+  },
+  "SIMPLE HOME": {
+   "open": 1,
+   "works": {}
+  }
+ }
+}
