@@ -1,12 +1,12 @@
 {
  "installs": {
-  "again": 112,
-  "new-nrf-v0.26": 16,
-  "new-nrf-v0.27": 54,
-  "new-nrfb-v0.04": 14,
-  "new-nrfb-v0.05": 109,
-  "update-nrf": 41,
-  "update-nrfb": 96
+  "again": 157,
+  "new-nrf-v0.26": 18,
+  "new-nrf-v0.27": 69,
+  "new-nrfb-v0.04": 19,
+  "new-nrfb-v0.05": 149,
+  "update-nrf": 49,
+  "update-nrfb": 120
  },
  "apps": {
   "APRS": {
@@ -38,7 +38,7 @@
    }
   },
   "PAGER": {
-   "open": 1,
+   "open": 2,
    "works": {}
   },
   "SIMPLE HOME": {
