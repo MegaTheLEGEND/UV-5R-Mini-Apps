@@ -1,12 +1,12 @@
 {
  "installs": {
-  "again": 41,
-  "new-nrf-v0.26": 7,
-  "new-nrf-v0.27": 16,
-  "new-nrfb-v0.04": 3,
-  "new-nrfb-v0.05": 35,
-  "update-nrf": 18,
-  "update-nrfb": 24
+  "again": 82,
+  "new-nrf-v0.26": 15,
+  "new-nrf-v0.27": 39,
+  "new-nrfb-v0.04": 10,
+  "new-nrfb-v0.05": 77,
+  "update-nrf": 36,
+  "update-nrfb": 70
  },
  "apps": {
   "APRS": {
@@ -14,6 +14,10 @@
    "works": {}
   },
   "CW BEACON": {
+   "open": 1,
+   "works": {}
+  },
+  "FM RADIO": {
    "open": 1,
    "works": {}
   },
