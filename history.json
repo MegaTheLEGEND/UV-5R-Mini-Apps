@@ -1,0 +1,16 @@
+{
+ "2026-12-30": {
+  "flashed": 411,
+  "updated": 384,
+  "apps": 0,
+  "files": {
+   "again": 293,
+   "new-nrf-v0.26": 29,
+   "new-nrf-v0.27": 112,
+   "new-nrfb-v0.04": 30,
+   "new-nrfb-v0.05": 240,
+   "update-nrf": 126,
+   "update-nrfb": 258
+  }
+ }
+}
