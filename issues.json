@@ -1,12 +1,12 @@
 {
  "installs": {
-  "again": 206,
-  "new-nrf-v0.26": 23,
-  "new-nrf-v0.27": 81,
-  "new-nrfb-v0.04": 23,
-  "new-nrfb-v0.05": 179,
-  "update-nrf": 71,
-  "update-nrfb": 143
+  "again": 288,
+  "new-nrf-v0.26": 28,
+  "new-nrf-v0.27": 106,
+  "new-nrfb-v0.04": 30,
+  "new-nrfb-v0.05": 238,
+  "update-nrf": 120,
+  "update-nrfb": 241
  },
  "apps": {
   "APRS": {
@@ -30,7 +30,7 @@
    "works": {}
   },
   "MARINE": {
-   "open": 0,
+   "open": 1,
    "works": {
     "NRF": 1
    }
