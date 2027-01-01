@@ -1242,6 +1242,7 @@ static const StorageFeature_t *store(void)
 
 /* remember the look (the firmware allows one save in 5 s; leave() tries again) */
 static bool     s_force;                  /* set SINGLE VFO on the first tick */
+static uint8_t  s_watch_was;              /* the WATCH MODE to give back on leaving, 0: nothing */
 static bool     s_dirty;                  /* the look is not saved yet */
 static uint16_t s_save_ms;
 
@@ -1303,7 +1304,7 @@ static void set_change(int id, int dir)
 		m->put(id, dir > 0 ? "+" : "-");
 		return;
 	}
-	if (r.kind == SETK_LIST)
+	if (r.kind == SETK_LIST && r.a > 0)
 		v = (r.b + dir + r.a) % r.a;
 	else if (r.kind == SETK_NUM) {
 		for (const char *p = r.value; *p >= '0' && *p <= '9'; p++)
@@ -1392,7 +1393,7 @@ static bool mapped(int row)
 	SetRow_t r;
 	int id;
 
-	if (!m)
+	if (!m || m->sections() < 1)
 		return false;
 	id = m->row(m->sections() - 1, row);
 	if (id < 0 || !m->get(id, &r) || r.kind != SETK_LIST || r.b <= 0)
@@ -1576,12 +1577,28 @@ static void enter(void)
 		input()->claim(INPUT_BIT(KEY_HASH));
 	/* switched on (not back from the menu or an app of ours): the home screen starts on the VFO */
 	s_force = at_home();
+	s_watch_was = 0;
 	fresh();
+}
+
+/* WATCH MODE as it was, unless it has been changed since */
+static void watch_back(void)
+{
+	const MenuFeature_t *m = menu_feature();
+	SetRow_t r;
+	char b[8];
+
+	if (s_watch_was && m && m->get(1, &r) && r.b == 0) {
+		*APPS_PutInt(b, s_watch_was) = 0;
+		m->put(1, b);
+	}
+	s_watch_was = 0;
 }
 
 static void leave(void)
 {
 	monitor_off();
+	watch_back();
 	keep();
 }
 
@@ -1776,8 +1793,10 @@ static AppsResult_t tick(bool full)
 		SetRow_t r;
 
 		s_force = false;
-		if (m && m->get(1, &r) && r.b != 0)
+		if (m && m->get(1, &r) && r.b != 0) {
+			s_watch_was = r.b;
 			m->put(1, "0");
+		}
 	}
 	if (s_dirty && (s_save_ms = (uint16_t)(s_save_ms + APP_TICK_MS)) >= 1000u)
 		keep();

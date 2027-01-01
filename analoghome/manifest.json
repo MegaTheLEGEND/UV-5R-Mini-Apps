@@ -9,5 +9,5 @@
   "system": "1.0.29",
   "source": "analoghome.c",
   "picture": "analoghome.png",
-  "warning": "Tried on one NRF radio. As a home screen it runs in single VFO. For dual watch, switch HOME APP back to NORMAL."
+  "warning": "Tried on one NRF radio. As a home screen it runs in single VFO; your watch mode comes back when you leave it."
 }
