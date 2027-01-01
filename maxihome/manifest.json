@@ -1,13 +1,13 @@
 {
   "name": "MAXI HOME",
   "title": "Maxi home screen",
-  "version": "1.1",
+  "version": "1.5",
   "author": "@JigenDaisuke",
   "category": "Tools",
-  "description": "The normal screen in very large letters: channel name, frequency, zone, tone, squelch and signal bar. Green on receive, red on transmit. Can be the home screen (system 1.0.26). By IU8UUT. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-home/blob/main/screens.png)",
+  "description": "The normal screen in very large letters: channel name, frequency, zone, tone, squelch and signal bar. Green on receive, red on transmit, a lens while it scans. Can be the home screen (system 1.0.26). By IU8UUT. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-home/blob/main/screens.png)",
   "system": "1.0.26",
   "source": "maxihome.c",
   "picture": "maxihome.png",
-  "news": "The quick keys of the normal screen: hold # to scan, hold a digit or # then the key, A/B changes side.",
-  "warning": "Tried on two radios so far. No dual watch while it is the home screen."
+  "news": "New: night mode. Hold 8 for amber on black with the light low, hold it again to go back; it is remembered. Fixed: key 6 is high and low only, in 1.1 it could turn the transmitter off. Also: 0 takes a channel out of the scan while it is held there, key 7 puts it back; + or - for a repeater's shift; what was heard last; larger letters; the battery as the radio's menu has it; only a lens while it scans, so the scan is not held up.",
+  "warning": "No dual watch while it is the home screen."
 }

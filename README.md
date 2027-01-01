@@ -162,5 +162,5 @@ the original repository. You may use, copy, change and share these apps, also in
 not sell them. This summary is not the licence; the text in [LICENSE.md](LICENSE.md) is.
 
 Third-party code keeps its own licence, for example mbelib (ISC, the `MBELIB-COPYRIGHT` file beside it),
-the letters in `maxihome/maxihome.c` (Barlow, SIL OFL 1.1, the `BARLOW-LICENSE` file beside it),
+the letters in `maxihome/maxihome.c` (from Oxanium, SIL OFL 1.1, the `OXANIUM-LICENSE` file beside it),
 `m17/codec2.c` (from Codec 2 by David Rowe, changed; LGPL 2.1, the `CODEC2-LICENSE` file beside it) and `flashmap/flashmap.c` (Armel F4HWN, Apache-2.0, as its header says).
