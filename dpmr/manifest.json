@@ -3,6 +3,7 @@
   "name": "DPMR",
   "title": "dPMR",
   "version": "1.5",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Shows the caller, destination and channel code for dPMR. Scrambled calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

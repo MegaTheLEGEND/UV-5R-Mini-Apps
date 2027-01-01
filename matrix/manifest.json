@@ -2,6 +2,7 @@
   "name": "MATRIX DSP",
   "title": "Matrix DSP",
   "version": "1.0",
+  "author": "@osca85",
   "category": "Tools",
   "description": "A full-screen Matrix-style digital rain animation with adjustable speed.",
   "source": "matrix.c",

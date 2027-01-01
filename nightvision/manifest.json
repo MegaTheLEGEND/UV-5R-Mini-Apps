@@ -2,6 +2,7 @@
   "name": "NIGHT VISION",
   "title": "Night vision",
   "version": "1.5",
+  "author": "@osca85",
   "category": "Tools",
   "description": "Black background and crisp green text with the screen backlight at 100% when active and 15% in standby. Hold MENU for 5 seconds to toggle. Not optical night vision.",
   "system": "1.0.26",

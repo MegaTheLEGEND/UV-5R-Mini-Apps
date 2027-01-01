@@ -2,6 +2,7 @@
   "name": "REFLEX",
   "title": "Reflex",
   "version": "1.2",
+  "author": "@MegaTheLEGEND",
   "category": "Games",
   "description": "How fast are you? The screen turns green after a while; press a digit.",
   "source": "reflex.c",

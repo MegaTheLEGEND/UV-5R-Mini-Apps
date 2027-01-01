@@ -2,6 +2,7 @@
   "name": "TIMER",
   "title": "Timer",
   "version": "1.4",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "description": "Stopwatch and countdown. The countdown can repeat, handy for the ten-minute ID.",
   "system": "1.0.18",

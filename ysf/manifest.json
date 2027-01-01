@@ -3,6 +3,7 @@
   "name": "YSF",
   "title": "YSF",
   "version": "1.5",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Yaesu System Fusion shows who calls whom and the repeater links. Tested with the wire mod on a real radio (NRFB V0.05). Supports V/D 1, V/D 2 (DN) and wide voice (VW). MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

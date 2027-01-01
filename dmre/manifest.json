@@ -2,6 +2,7 @@
   "name": "DMR-E",
   "title": "DMR with keys",
   "version": "0.2",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Experimental: DMR calls, both time slots, and encrypted ones too when you have put their key in. For your own radios, or a system whose owner gave you the key: a call without its key stays silent, and no key is guessed. Motorola's basic privacy (key 1 to 255), RC4 (40 bits), DES, AES-128 and AES-256, and Hytera's basic privacy (40, 128 and 256 bits). Put keys in on the app's web page or with key 0; who has the radio can read them. To make room it leaves out what the DMR app does besides: following trunked systems, text messages, talker names. Receive only.",
   "sources": [

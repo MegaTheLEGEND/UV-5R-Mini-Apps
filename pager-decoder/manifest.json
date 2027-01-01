@@ -2,6 +2,7 @@
   "name": "PAGER",
   "title": "Pager",
   "version": "1.1",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Reads pagers on every radio, with or without the wire mod: POCSAG at 512, 1200 and 2400 bits/s and FLEX at 1600, 3200 and 6400 bits/s, all at the same time. Shows the capcode, the function and the text, and keeps the last 16 pages. Key 0 shows the rest of a long one, key 8 changes the sound. Or set MODULATION to POCSAG or FLEX and the main screen says each page. Key 9 reads POCSAG through the radio chip's modem instead. With the radio connected, the web page lists every message with its time. Receive only.",
   "sources": [

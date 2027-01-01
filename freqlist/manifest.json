@@ -2,6 +2,7 @@
   "name": "FREQ LIST",
   "title": "Frequency list",
   "version": "1.2",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "description": "Calling frequencies, APRS, the ISS, marine, air and licence-free channels. Pick one and the VFO goes there.",
   "system": "1.0.18",

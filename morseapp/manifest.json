@@ -2,6 +2,7 @@
   "name": "MORSE",
   "title": "Morse",
   "version": "1.17",
+  "author": "@MegaTheLEGEND",
   "category": "Digital",
   "description": "Opens in QSK. A paddle or side PTT can transmit. Five lines show sent and received CW in different colours. Press 2 for local practice, 3 for receive only and 5 for controls.",
   "system": "1.0.22",

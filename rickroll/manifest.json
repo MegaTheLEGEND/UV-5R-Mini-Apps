@@ -2,6 +2,7 @@
   "name": "RICKROLL",
   "title": "Rickroll",
   "version": "1.5",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "description": "The chorus of Never Gonna Give You Up as tones on the selected channel, with a second voice. MENU sends, UP/DOWN and # * set the tempo, 4/6 transpose. A part ends before the 60-second limit and the next one follows.",
   "news": "A try at a fix for radios that sent nothing (FD6818B chip). On those the sending radio plays no sound itself.",

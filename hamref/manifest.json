@@ -2,6 +2,7 @@
   "name": "HAM REF",
   "title": "Ham reference",
   "version": "1.2",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "description": "Phonetic alphabet, Q codes, RST and Morse to look up.",
   "system": "1.0.18",

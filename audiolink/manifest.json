@@ -2,6 +2,7 @@
   "name": "AUDIO LINK",
   "title": "Audio link",
   "version": "2.7",
+  "author": "@MegaTheLEGEND",
   "category": "Bluetooth",
   "description": "What the radio hears, to your phone (press Listen on the Remote page) or to Bluetooth headphones or a speaker, with or without the wire mod. Pair headphones from the list; it keeps playing while you use the radio. CONNECT ON BOOT connects the last device when the radio is switched on. Headphones need a system built with classic Bluetooth; sending to a phone works without it. Without the wire mod the radio's speaker is quiet while the headphones play a station. Experimental.",
   "system": "1.0.27",

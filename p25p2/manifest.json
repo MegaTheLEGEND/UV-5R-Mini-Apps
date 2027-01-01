@@ -3,6 +3,7 @@
   "name": "P25-P2",
   "title": "P25 Phase 2 (experimental)",
   "version": "0.3",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Experimental P25 Phase 2. Tune to a site's control channel and press MENU to follow calls and see the talkgroup. Skips encrypted calls. Use P25 for Phase 1. Tested on a PC with synthetic calls and a site recording. Live reception is untested. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

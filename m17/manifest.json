@@ -3,6 +3,7 @@
   "name": "M17",
   "title": "M17",
   "version": "1.5",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "M17 shows the caller and destination and supports Codec 2 at 3200 and 1600 bit/s. Encrypted calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

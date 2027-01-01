@@ -6,7 +6,7 @@
   "description": "Find nearby GMRS repeaters by distance, tune one or scan the list. Uses the same [free Android companion](https://mini5r.repeater-scores.app/#phone) as Nearby repeaters. Saved channels stay unchanged.",
   "system": "1.0.25",
   "sources": [
-    "nearby.c",
+    "gmrs.c",
     "nearby.h",
     "protocol.c",
     "skip.c",

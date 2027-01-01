@@ -3,6 +3,7 @@
   "name": "NXDN",
   "title": "NXDN",
   "version": "2.2",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "NXDN48 and NXDN96. Scans memory channels or sweeps 450-470 MHz to find control channels. Shows the site, caller and group and follows each call to its traffic channel. Encrypted calls stay silent. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
