@@ -17,6 +17,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | --- | --- | --- |
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
 | [ACARS](acars) | aircraft ACARS messages on the VHF airband; receive only; needs 1.0.29 or the wire mod | Listen |
+| [ANALOG HOME](analoghome) | an analog S-meter with five looks and a quick menu; a home screen | Tools |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
 | [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
@@ -41,6 +42,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
 | [NATO PHONETIC](nato_phonetic) | text you type, as NATO code words | Tools |
+| [NEONDROP](neondrop) | a falling-blocks game | Games |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
 | [GMRS RPTRS](gmrs) | Nearby GMRS repeaters by distance, with scanning and the same [Android companion](https://mini5r.repeater-scores.app/#phone) as NEAR RPTRS. | Listen |
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |

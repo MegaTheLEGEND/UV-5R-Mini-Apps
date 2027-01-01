@@ -1,0 +1,13 @@
+
+{
+  "name": "ANALOG HOME",
+  "title": "Analog home",
+  "version": "1.0",
+  "author": "@plsa021-max",
+  "category": "Tools",
+  "description": "A home screen with an analog S-meter, five looks (A/B switches between them), a quick menu with tiles and the keys of the normal screen. Can be the home screen.",
+  "system": "1.0.29",
+  "source": "analoghome.c",
+  "picture": "analoghome.png",
+  "warning": "Tried on one NRF radio. As a home screen it runs in single VFO; your watch mode comes back when you leave it."
+}
