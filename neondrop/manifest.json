@@ -1,0 +1,11 @@
+{
+  "name": "NEONDROP",
+  "title": "Neon Drop",
+  "version": "1.0",
+  "author": "@plsa021-max",
+  "category": "Games",
+  "description": "Falling blocks game with bombs and rainbow pieces, in neon colors. Saves your high scores and has simple menu with game modes and difficulty. Pressing 0 shows help.",
+  "source": "neondrop.c",
+  "picture": "neondrop.png",
+  "quiet": true
+}
