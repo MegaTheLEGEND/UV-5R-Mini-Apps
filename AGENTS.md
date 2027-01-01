@@ -26,6 +26,17 @@ Read this before you change anything.
 4. **Encrypted calls** are decoded only with a key the person puts in. No app guesses or searches for keys.
 5. **Never flash a radio for the user**, and do not say a change works on a radio unless a person tried it on one.
 
+## A licence for each app
+
+When someone makes or adds an app, **remind them to pick a licence for it**. Each app can have its own.
+
+- Ask which one. Do not pick it for them, and do not change the licence of someone else's app.
+- Put its text in a `LICENSE` file in the app's folder, and name it in the licence section of the README.
+- An app without its own licence file is under the repository's [MIT with the Commons Clause](LICENSE.md). Say so, so
+  that the person knows what they get by not choosing.
+- The licence has to let this repository and its web page redistribute the app, and has to fit the code the app copies
+  (for example LGPL for `codec2.c`).
+
 ## An app's folder
 
 | Check | Detail |
