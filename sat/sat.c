@@ -20,6 +20,10 @@ static uint32_t s_t0, s_next, s_heard;
 static int32_t  s_shift;         // 10 Hz
 static uint16_t s_level;
 
+// # is the radio's F key: the app claims it (app/input.h) and reads it in tick. An older system: key() gets it or not, as before
+static const InputFeature_t *s_keys;
+static bool s_claimed, s_hash;
+
 static float sinf_(float x)
 {
 	float x2;
@@ -96,10 +100,25 @@ static void enter(void)
 	s_run = false;
 	s_heard = 0;
 	s_redraw = true;
+	s_keys = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
+	if (s_keys && s_keys->size < sizeof *s_keys)
+		s_keys = 0;
+	s_claimed = s_keys && s_keys->claim(INPUT_BIT(KEY_HASH));
+	s_hash = true;                                 // down while the app opens: not a press of ours
+}
+
+static void higher(void)
+{
+	if (s_el < 90)
+		s_el += 5;
+	s_next = 0;
+	s_redraw = true;
 }
 
 static void leave(void)
 {
+	if (s_claimed)
+		s_keys->release(INPUT_BIT(KEY_HASH));
 	RADIO_ProbeListen(0);
 	RADIO_ProbeEnd();
 }
@@ -116,8 +135,8 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
 		if (!s_run)
 			s_sat = (uint8_t)((s_sat + (k == KEY_ACT_UP ? 1 : SATS - 1)) % SATS);
-	} else if (k == KEY_HASH && s_el < 90)
-		s_el += 5;
+	} else if (k == KEY_HASH)
+		higher();
 	else if (k == KEY_STAR && s_el > 10)
 		s_el -= 5;
 	else if (k == KEY_3)                               // it rose later, it rose earlier
@@ -144,6 +163,13 @@ static AppsResult_t tick(bool full)
 	float nr, w, hp;
 	int el = 0, left = 0;
 
+	if (s_claimed) {
+		bool h = (s_keys->down() & INPUT_BIT(KEY_HASH)) != 0;
+
+		if (h && !s_hash)
+			higher();
+		s_hash = h;
+	}
 	if (full)
 		Clear("SAT", "RX ONLY");
 	if (gAppsUptimeMs < s_next && !full && !s_redraw)

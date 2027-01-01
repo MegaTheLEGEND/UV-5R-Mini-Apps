@@ -1,10 +1,11 @@
 {
   "name": "SAT",
   "title": "Sat",
-  "version": "1.1",
+  "version": "1.2",
   "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "Hear FM satellites with the Doppler shift followed through the pass. After the Doppler firmware for the UV-K5. Receive only.",
   "source": "sat.c",
-  "picture": "sat.png"
+  "picture": "sat.png",
+  "news": "# raises the highest angle again."
 }

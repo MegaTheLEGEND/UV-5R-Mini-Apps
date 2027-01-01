@@ -23,6 +23,7 @@
 #include "driver/system.h"
 #include "platform/jl_sdk/fmrx.h"
 #include "store/channels.h"
+#include "driver/extflash.h"
 #include "dmr.h"
 #include "avoice.h"
 #include "wirevol.h"
@@ -359,8 +360,21 @@ static bool start(uint32_t f)
 	return true;
 }
 
-// the memory channels in DMR's usual bands, one after the other; 0: none
-static uint32_t chan_next(void)
+// is channel m in the zone of the side in use? No zone, no zones on this system, or VFO: every channel is
+static bool in_zone(unsigned m)
+{
+	const ZoneFeature_t *zf = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 1);
+	unsigned z = zf ? zf->get(APP_Side() == 'B') : 0u;
+	uint8_t bits = 0;
+
+	if (!z || z > 24u || !APP_ChannelMode())
+		return true;
+	EXTFLASH_Read(0xC400u + 128u * (z - 1u) + (m >> 3), &bits, 1);     // the zone's members (store/zones.h)
+	return bits >> (m & 7u) & 1u;
+}
+
+// the memory channels in DMR's usual bands, one after the other, all of them or the zone's; 0: none
+static uint32_t chan_next(bool zone)
 {
 	Channel_t c;
 
@@ -369,15 +383,15 @@ static uint32_t chan_next(void)
 		if (m < 0)
 			return 0;
 		s_chan = m;
-		if (CHANNEL_Load((uint16_t)m, &c) && ((c.rx >= 13600000u && c.rx <= 17400000u) || (c.rx >= 40000000u && c.rx <= 48000000u)))
+		if ((!zone || in_zone((unsigned)m)) && CHANNEL_Load((uint16_t)m, &c) && ((c.rx >= 13600000u && c.rx <= 17400000u) || (c.rx >= 40000000u && c.rx <= 48000000u)))
 			return c.rx;
 	}
 	return 0;
 }
 
-static bool scan_go(void)                                // on to the next channel
+static bool scan_go(void)                                // on to the next channel of the zone
 {
-	uint32_t f = chan_next();
+	uint32_t f = chan_next(true);
 
 	if (!f)
 		return false;
@@ -485,12 +499,12 @@ static int chan_of(uint32_t f)
 
 static void hunt_next(void)                              // the next memory channel; the whole round seen: give up
 {
-	uint32_t f = chan_next();
+	uint32_t f = chan_next(false);                       // a trunked site's channels may be in no zone
 
 	while (f == s_homef && s_chan != s_first) {          // the call isn't where its grant was heard
 		if (s_first < 0)
 			s_first = s_chan;
-		f = chan_next();
+		f = chan_next(false);
 	}
 
 	if (!f || s_chan == s_first || ms() - s_hunt_t > 8000u) {
