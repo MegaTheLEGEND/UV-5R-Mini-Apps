@@ -1,4 +1,4 @@
-// SONDE RX: GRAW DFM-06, DFM-09 and DFM-17. 1250 bits a second in Manchester code, so 2500 chips; 280 bits a frame,
+// SONDRE RX: GRAW DFM-06, DFM-09 and DFM-17. 1250 bits a second in Manchester code, so 2500 chips; 280 bits a frame,
 // 4.5 frames a second: all there is to say takes one second.
 // Every 4 bits are sent as 8 (Hamming), spread over the block. There is no checksum: a position counts only when the next one is close to it.
 // The layout is as found out by the radiosonde community: rs1729 (github.com/rs1729/RS) and DF9DQ. Written anew here.

@@ -1,4 +1,4 @@
-// SONDE RX: the few functions of mathematics it needs; the radio has no C library for them.
+// SONDRE RX: the few functions of mathematics it needs; the radio has no C library for them.
 #ifdef __clang__                                 // the radio: the processor's float unit
 #pragma clang attribute push (__attribute__((target("arch=r3"))), apply_to = function)
 #pragma clang attribute push (__attribute__((minsize)), apply_to = function)   // the app has to fit in 16 KB

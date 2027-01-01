@@ -1,4 +1,4 @@
-// SONDE RX: the samples of an FM receiver to bits, for both kinds of sonde at the same time. For each kind a low-pass, then its sync word
+// SONDRE RX: the samples of an FM receiver to bits, for both kinds of sonde at the same time. For each kind a low-pass, then its sync word
 // is looked for (hard bits first, a correlation where they fit), which gives the timing, the way up and the two levels; from there the bits
 // are followed. RS41: 5 samples a bit. DFM: 9.6 a chip, so its samples are first made 12 500 a second: 5 again.
 #ifdef __clang__

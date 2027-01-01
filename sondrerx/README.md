@@ -1,4 +1,4 @@
-# SONDE RX
+# SONDRE RX
 
 Weather balloon (radiosonde) receiver for the Baofeng UV-5R Mini running
 [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). It tunes 400 to 406 MHz, decodes the telemetry a sonde
@@ -27,7 +27,7 @@ Both families are decoded at the same time, so there is no type to choose. Meteo
 ## Install
 
 1. Open the site's [Make an app](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#make) page in Chrome or Edge.
-2. Press **Open files** and choose `sonderx.app.txt`, or this folder's `.c` and `.h` files and
+2. Press **Open files** and choose `sondrerx.app.txt`, or this folder's `.c` and `.h` files and
    `manifest.json` together.
 3. Connect the radio and press **Build and install**.
 4. Press MENU on the radio. The app is then under MENU → APPS.
@@ -48,7 +48,7 @@ Both families are decoded at the same time, so there is no type to choose. Meteo
 
 ## The screen
 
-![The screens of SONDE RX](sonderx-screens.png)
+![The screens of SONDRE RX](sondrerx-screens.png)
 
 Pictures from the emulator, playing recorded flights: the signal level and the empty battery are its own.
 
@@ -88,15 +88,15 @@ So far that is one live flight. DFM-09 and DFM-17 have not been checked against 
 
 | File | What |
 | --- | --- |
-| `sonderx.c` | the app: receiver, keys, search, screen |
+| `sondrerx.c` | the app: receiver, keys, search, screen |
 | `sonde_rx.c` | sound to bits: filters, sync, timing |
 | `sonde_rs41.c` | RS41 frames, error correction, sensors |
 | `sonde_dfm.c` | DFM frames, error correction, temperature |
 | `sonde_math.c` | math functions, GPS coordinates to latitude and longitude (whole numbers, for size) |
 | `sonde.h` | what they share |
 | `qr.h` | the QR code, made on a PC: another address needs a new one |
-| `manifest.json`, `sonderx.png` | the app's card on the Apps page |
-| `sonderx-screens.png` | the pictures in this README |
+| `manifest.json`, `sondrerx.png` | the app's card on the Apps page |
+| `sondrerx-screens.png` | the pictures in this README |
 
 ## Credits
 

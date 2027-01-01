@@ -1,4 +1,4 @@
-// SONDE RX: what the receiver (sonde_rx.c), the two decoders (sonde_rs41.c, sonde_dfm.c) and the app (sonderx.c) share.
+// SONDRE RX: what the receiver (sonde_rx.c), the two decoders (sonde_rs41.c, sonde_dfm.c) and the app (sondrerx.c) share.
 // Nothing here knows of the radio, so that all of it runs on a PC too.
 #ifndef SONDE_H
 #define SONDE_H

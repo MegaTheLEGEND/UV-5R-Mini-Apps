@@ -1,4 +1,4 @@
-// SONDE RX: Vaisala RS41 (RS41-SG, -SGP, -NG; the newer GPS boards too). 4800 bits a second, a frame each second: 320 bytes, or 518 with data
+// SONDRE RX: Vaisala RS41 (RS41-SG, -SGP, -NG; the newer GPS boards too). 4800 bits a second, a frame each second: 320 bytes, or 518 with data
 // of other instruments. Two Reed-Solomon codes (255,231) over it put right up to 12 wrong bytes each; every block inside has a CRC.
 // The layout and the sensors' sums are as found out by the radiosonde community: rs1729 (github.com/rs1729/RS) and DF9DQ. Written anew here.
 #ifdef __clang__
