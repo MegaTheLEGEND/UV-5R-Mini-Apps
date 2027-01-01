@@ -1,0 +1,29 @@
+{
+  "name": "MAXI DMR",
+  "title": "Maxi DMR",
+  "version": "0.2",
+  "author": "@JigenDaisuke",
+  "category": "Listen",
+  "description": "Who talks on DMR, in very large letters: the name sent with the call or the ID, talkgroup, slot, color code, how long, and who was heard last. Scans the zone's channels; night mode. Receive only. The receiver and the voice are those of the DMR app. By IU8UUT. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-dmr/blob/main/screens.png)",
+  "system": "1.0.26",
+  "sources": [
+    "maxidmr.c",
+    "dmrname.c",
+    "dmrrx.c",
+    "dmri.h",
+    "dmr.h",
+    "amend.c",
+    "avoice.c",
+    "avoice.h",
+    "mbe_mbelib.c",
+    "mbe_ambe3600x2450.c",
+    "mbe_sys.h",
+    "mbelib.h",
+    "mbelib_const.h",
+    "ambe3600x2450_const.h"
+  ],
+  "picture": "maxidmr.png",
+  "needs": "SYS_Feature",
+  "news": "It says where the voice goes: WIRE (speaker), PC (Listen on the web page), BT, or NO WIRE. SEE RX AUDIO: a good signal reads badly, as when the radio takes a wire for there that is not; then set MENU, SYSTEM, RX AUDIO to INTERNAL.",
+  "warning": "No voice from the speaker without the wire mod: a radio without it shows who talks, and Listen on the web page has the voice."
+}

@@ -38,6 +38,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MAXI HOME](maxihome) | the normal screen in very large letters, with its quick keys; a home screen | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
+| [MAXI DMR](maxidmr) | **Tested on a real radio without the wire mod.** Who talks on DMR, in very large letters, with the receiver of [DMR](dmr); the voice to the PC with Listen; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
@@ -164,3 +165,4 @@ not sell them. This summary is not the licence; the text in [LICENSE.md](LICENSE
 Third-party code keeps its own licence, for example mbelib (ISC, the `MBELIB-COPYRIGHT` file beside it),
 the letters in `maxihome/maxihome.c` (from Oxanium, SIL OFL 1.1, the `OXANIUM-LICENSE` file beside it),
 `m17/codec2.c` (from Codec 2 by David Rowe, changed; LGPL 2.1, the `CODEC2-LICENSE` file beside it) and `flashmap/flashmap.c` (Armel F4HWN, Apache-2.0, as its header says).
+The letters in `maxidmr/maxidmr.c` are from Oxanium (SIL OFL 1.1, the `OXANIUM-LICENSE` file beside it).
