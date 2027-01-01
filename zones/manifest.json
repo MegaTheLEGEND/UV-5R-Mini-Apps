@@ -2,6 +2,7 @@
   "name": "ZONES",
   "title": "Zones",
   "version": "2.1",
+  "author": "@pskillen",
   "category": "Tools",
   "description": "Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone.",
   "needs": "SYS_FEATURE_ZONE",

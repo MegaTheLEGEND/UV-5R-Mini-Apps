@@ -3,6 +3,7 @@
   "name": "D-STAR",
   "title": "D-STAR",
   "version": "1.5",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "D-STAR shows the caller, destination, repeater and message, including when joining a call late. Tested with the wire mod on a real radio (NRFB V0.05). MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

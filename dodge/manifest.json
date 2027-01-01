@@ -2,6 +2,7 @@
   "name": "DODGE",
   "title": "Dodge",
   "version": "1.2",
+  "author": "@MegaTheLEGEND",
   "category": "Games",
   "description": "Things fall, stay out of their way. Green ones are worth five points.",
   "source": "dodge.c",

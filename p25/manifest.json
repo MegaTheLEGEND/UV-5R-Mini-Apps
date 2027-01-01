@@ -3,6 +3,7 @@
   "name": "P25",
   "title": "P25",
   "version": "2.3",
+  "author": "@MegaTheLEGEND",
   "category": "Listen",
   "description": "P25 Phase 1. Finds control channels, shows the site and follows calls to their voice channel. Tested with the wire mod on real radios. Shows the talkgroup and caller. Encrypted calls are marked and stay silent. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [

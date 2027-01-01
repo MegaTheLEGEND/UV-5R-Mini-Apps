@@ -2,6 +2,7 @@
   "name": "2.4G SCOPE",
   "title": "2.4 GHz scope",
   "version": "1.9",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "system": "1.0.26",
   "description": "What is on the air around 2.4 GHz, seen with the radio's own Bluetooth receiver. Receive only.",

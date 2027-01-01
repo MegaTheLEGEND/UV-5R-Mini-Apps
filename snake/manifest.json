@@ -2,6 +2,7 @@
   "name": "SNAKE",
   "title": "Snake",
   "version": "1.3",
+  "author": "@MegaTheLEGEND",
   "category": "Games",
   "description": "Eat, grow, don't bite yourself.",
   "system": "1.0.18",

@@ -6,7 +6,7 @@
   "author": "@rpersion",
   "category": "Tools",
   "description": "Converts user text input to NATO phonetics.",
-  "source": "phonetic.c",
-  "picture": "phonetic.png",
+  "source": "nato_phonetic.c",
+  "picture": "nato_phonetic.png",
   "warning": "Experimental. Not tried on a radio."
 }

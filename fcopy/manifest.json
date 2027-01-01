@@ -2,6 +2,7 @@
   "name": "FREQ COPY",
   "title": "Frequency copy",
   "version": "1.2",
+  "author": "@MegaTheLEGEND",
   "category": "Tools",
   "description": "Hold a transmitting radio nearby and it finds the frequency and tone, then saves both.",
   "system": "1.0.18",

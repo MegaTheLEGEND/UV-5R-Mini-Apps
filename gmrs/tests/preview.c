@@ -95,7 +95,7 @@ void NEARBY_RadioKey(KEY_Code_t k){(void)k;}
 RadioState_t RADIO_State(void){return RADIO_RX;}
 #undef memcpy
 #undef memset
-#include "../nearby.c"
+#include "../gmrs.c"
 static void shot(const char *out,const char *title){char path[512];tick(true);snprintf(path,sizeof path,"%s/%s.ppm",out,title);dump(path);}
 int main(int argc,char **argv){
  assert(argc==2);gUiStatus.battery=3;ni.ready=false;enter();shot(argv[1],"home");
