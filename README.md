@@ -54,6 +54,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [RAILROAD](railroad) | the analog railroad channels of the AAR (US and Canada), scanned with the radio's squelch; receive only | Listen |
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
+| SCAN BANKS | toggles channel scan inclusion for @ bank groups created in CHIRP | Tools |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
 | [SOFT TNC](softtnc) | a KISS TNC for APRS and packet radio (1200 Bd), over Bluetooth or the cable, that decodes the received sound in software; a [web page](https://uv5r-tnc.ok1cdj.com/) with a packet terminal; **no hardware modification needed** | Digital |
 | [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Digital |
