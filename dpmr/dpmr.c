@@ -1,6 +1,6 @@
 // dPMR, two-way: received and decoded here (dpmrrx.c, dvoice.c), talked from the built-in microphone (dpmrtx.c, ambeq.c,
 // imbe.cpp).
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODES "DPMR"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

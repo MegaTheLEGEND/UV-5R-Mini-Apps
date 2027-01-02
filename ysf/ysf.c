@@ -1,6 +1,6 @@
 // YSF (System Fusion), two-way: received and decoded here (ysfrx.c, dvoice.c; voice narrow and wide), talked from the
 // built-in microphone with the narrow voice (ysftx.c, imbe.cpp).
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODES "YSF"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

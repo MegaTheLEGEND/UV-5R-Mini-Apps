@@ -1,7 +1,7 @@
 {
   "name": "NXDN96",
   "title": "NXDN96",
-  "version": "3.0",
+  "version": "3.1",
   "category": "Digital",
   "description": "Experimental. NXDN96 receive and talk from the built-in microphone, with the 450-470 MHz sweep (key 1) and trunk following (key 6). Not yet tried on a radio. Needs a system with apps up to 60 KB. Free at github.com/MegaTheLEGEND.",
   "warning": "Talking transmits, with the radio chip's transmit filters off. Not tried with another radio. Never tested on NRFB. Use a dummy load.",
@@ -32,7 +32,7 @@
   ],
   "needs": "SYS_Feature",
   "author": "@MegaTheLEGEND",
-  "news": "3.0: its own app, and it talks as well as listens. Talking transmits; read the warning. Not yet tried with another radio.",
+  "news": "3.1: FM audio sounds right again after leaving the app.",
   "system": "1.0.30",
   "picture": "nxdn96.png"
 }

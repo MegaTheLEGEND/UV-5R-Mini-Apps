@@ -1,7 +1,7 @@
 {
   "name": "P25",
   "title": "P25",
-  "version": "3.0",
+  "version": "3.1",
   "category": "Digital",
   "description": "P25 Phase 1 voice radio: talk from the built-in microphone, talkgroups, private calls, your channels and zones. Hearing voice on the speaker needs the wire mod. Free at github.com/MegaTheLEGEND.",
   "sources": [
@@ -32,6 +32,6 @@
   ],
   "needs": "SYS_Feature",
   "author": "@MegaTheLEGEND",
-  "news": "3.0: talks as well as listens. Talking transmits; read the warning. Not yet tried with another maker's radio.",
+  "news": "3.1: FM audio sounds right again after leaving the app.",
   "picture": "p25.png"
 }

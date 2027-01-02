@@ -1,7 +1,7 @@
 {
   "name": "D-STAR",
   "title": "D-STAR",
-  "version": "3.0",
+  "version": "3.1",
   "category": "Digital",
   "description": "Experimental. D-STAR receive and talk from the built-in microphone. Not yet tried on a radio. Repeater settings: RPT1 and RPT2. Free at github.com/MegaTheLEGEND.",
   "warning": "Talking transmits, with the radio chip's transmit filters off. Not tried with another radio. Never tested on NRFB. Use a dummy load.",
@@ -32,6 +32,6 @@
   ],
   "needs": "SYS_Feature",
   "author": "@MegaTheLEGEND",
-  "news": "3.0: talks as well as listens. Talking transmits; read the warning. Not yet tried with another maker's radio.",
+  "news": "3.1: FM audio sounds right again after leaving the app.",
   "picture": "dstar.png"
 }
