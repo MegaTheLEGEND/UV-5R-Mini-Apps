@@ -24,12 +24,12 @@
 // the phone, after 0; the cable needs no key, so it transmits on the VFO only. Before keying: 40 ms of quiet on the cable (the
 // core's serial guard), no packet on the channel (DCD: three flags back to back in either demodulator, held to the end
 // of that frame and 500 ms after),
-// then p-persistence. TXDELAY, P and SLOTTIME come from the host as KISS commands. Four frames can wait (0.8), each
-// keyed by itself; one more is dropped. RADIO_TxRefusal (band, TX lock) has the last word.
+// then p-persistence. TXDELAY, P and SLOTTIME come from the host as KISS commands. Six frames can wait (four up to 0.94);
+// one more is dropped. Those of a connection that wait one after another go out in one keying (0.95, batch), UI frames each by itself. RADIO_TxRefusal (band, TX lock) has the last word.
 //
 // Keys: UP/DOWN step through APRS, VFO and TYPED (TYPED once one was typed). Six digits type a frequency in kHz (145500 is
 // 145.500 MHz), 130-520 MHz; EXIT while typing drops it. # (claimed, so the system's shortcuts leave it alone) sends the audio to the cable in place of KISS (8 kHz,
-// IMA ADPCM in blocks; tools/wire_rec.py makes a WAV) and back. A/B switches between the DAC's output and the wire, and is kept. MENU switches the BK4819's receive filters (300 Hz high-pass, 3 kHz
+// IMA ADPCM in blocks; tools/wire_rec.py makes a WAV) and back. A/B switches between the DAC's output and the wire, and is kept; to the wire only when pressed twice (0.95). MENU switches the BK4819's receive filters (300 Hz high-pass, 3 kHz
 // low-pass, de-emphasis: REG_2B bits 10, 9, 8) between as they were (STD) and off (FLAT). * empties the list. EXIT leaves;
 // everything is put back.
 //
@@ -62,7 +62,7 @@ static unsigned tw_rxbit(Ax25Rx_t *r, bool level);
 #include "radio/afsk.c"
 #undef AX25_RxBit
 
-#define APP_VERSION "0.94"
+#define APP_VERSION "0.95"
 #define APP_BT 1                     // under BLUETOOTH in the menu; the system leaves its own link alone while the app is open (enter)
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
@@ -100,7 +100,11 @@ static unsigned tw_rxbit(Ax25Rx_t *r, bool level);
 #define FIX_NEAR   50u               // ms: frames that end this close are the same packet
 #define FIX_AHEAD  16u               // places the search looks ahead, a power of two; a change is over within 9
 #define HOLD_MAX   10000u            // ms a packet waits at most for a free channel on its way to the phone: 1.5 KB come in that time, 4 KB fit
-#define QUEUE      4u                // frames waiting to be transmitted
+#define QUEUE      6u                // frames waiting to be transmitted
+#define AIR_BYTES  700u              // the most in one keying, and the longest one (ms, without the stuffed bits: up to a fifth more, 2 % as a rule).
+#define AIR_MS     5000u             // One frame alone always fits
+#define MORE_MS    500u              // a keying waits for the rest of the phone's next frame so long after its last bytes (they come each 255 ms)
+#define PAUSE_MAX  3000u             // ms: a longer pause of the phone is its user's, not the link's (which skips 1.8 s at most)
 #define SAY_MS     5000u             // the frequency allowed by 0 stays on the status row so long, then the counters are back
 #define DCD_HOLD   500u              // ms the channel counts as busy after them, or after the frame they started
 
@@ -241,6 +245,10 @@ static uint32_t s_pn, s_pout;        // frames that came from the phone; what be
 static uint8_t  s_pwhy, s_no;        // why the last of them was refused; what tx_why found
 static char     s_say[22];           // "BT TX ON 144.800"
 static uint32_t s_say_ms;
+static uint32_t s_bin_ms, s_bin_gap; // SYSTEM_Ms of the phone's last bytes; the longest wait for more of them since the last diagnostics
+static bool     s_bin;               // s_bin_ms counts: no transmission since, which holds the bytes up
+static uint8_t  s_batch;             // frames in the last keying
+static const char AB_ASK[] = "A/B AGAIN: PC6 WIRE", AB_WIRE[] = "INPUT: PC6 WIRE";
 // #: the audio to the cable instead of KISS, no decoding meanwhile. 8 kHz, IMA ADPCM (4 bits a sample), in
 // blocks of ABLK samples: 0x57 0xAA, a sequence number, the predictor (int16, little end first) and step index the block
 // starts from, then ABLK / 2 bytes, low nibble first. About 4300 bytes a second of the cable's 11 520: the cable's write
@@ -529,7 +537,7 @@ static bool fix_sane(const uint8_t *f, unsigned n)
 				return false;
 		a += 7u;
 	} while (!(f[a - 1u] & 1u));
-	if (a < 14u || f[a] != 0x03u || f[a + 1u] != 0xF0u)
+	if (a < 14u || a + 2u > n || (f[a] != 0x03u && (f[a] & 1u)) || f[a + 1u] != 0xF0u)   // UI, or I of a connection (0.95)
 		return false;
 	for (a += 2u; a < n; a++)
 		if (f[a] > 0x7Eu || (f[a] < 0x1Cu && f[a] != '\r' && f[a] != '\n'))
@@ -1098,7 +1106,10 @@ static const char BT_ON[] = "BT ON: UV5R TNC";
 static void bt_in(void)
 {
 	uint8_t b;
+	bool more = s_m->from[1].got, any = false;   // a frame is under way, or waits: its next ones may be too
 
+	for (unsigned i = 0; i < s_qn; i++)
+		more |= s_m->q[i].phone;
 	if (!BLE_Interval())
 		set_phone_gone();
 	if (!BLE_Listening()) {
@@ -1109,9 +1120,18 @@ static void bt_in(void)
 		s_redraw = true;
 	}
 	if (BLE_Broken())                // bytes were lost: what is under way must not go on the air, up to the next FEND
-		s_m->from[1].in = false;
-	while (!s_ask && BLE_Get(&b, 1) != 0)
+		s_m->from[1].in = s_bin = false;
+	while (!s_ask && BLE_Get(&b, 1) != 0) {
 		kiss_byte(&s_m->from[1], b, true);
+		any = true;
+	}
+	if (any) {
+		uint32_t now = SYSTEM_Ms(), gap = now - s_bin_ms;
+		if (s_bin && more && gap <= PAUSE_MAX && gap > s_bin_gap)
+			s_bin_gap = gap;
+		s_bin_ms = now;
+		s_bin = true;
+	}
 }
 
 static void bt_set(bool on)
@@ -1128,20 +1148,56 @@ static void bt_set(bool on)
 
 static uint16_t tone_word(uint16_t hz) { return (uint16_t)(((uint32_t)hz * 1032444u + 50000u) / 100000u); }
 
-// The frame as Bell 202, 1200 bits a second timed on the raw clock. The one-tone generator with its monitor off:
+static bool is_ui(const Out_t *q)
+{
+	unsigned a = 6;
+
+	while (a < q->n && !(q->b[a] & 1u))   // the last address has bit 0 set
+		a += 7u;
+	return a + 1u >= q->n || (q->b[a + 1u] & 0xEFu) == 0x03u;   // no end of the addresses: by itself too
+}
+
+// How many of the waiting frames go out in one keying: those of a connection, one after another, from the same side. A UI frame goes
+// by itself: one disturbance would take several APRS packets, and nobody asks for those again.
+static unsigned batch(unsigned pre)
+{
+	unsigned n = 1, bytes = s_m->q[0].n, air = pre + 3u + bytes;   // with the flags
+
+	if (is_ui(&s_m->q[0]))
+		return 1;
+	for (; n < s_qn; n++) {
+		const Out_t *q = &s_m->q[n];
+		bytes += q->n;
+		air += 3u + q->n;
+		if (q->phone != s_m->q[0].phone || is_ui(q) || bytes > AIR_BYTES || air * 20u / 3u > AIR_MS)   // a byte is 6.67 ms
+			break;
+	}
+	return n;
+}
+
+// The first n frames that wait, in one go, three flags between two. As Bell 202, 1200 bits a second timed on the raw clock. The one-tone generator with its monitor off:
 // RADIO_TxTone(17, false) sets it up (1000 Hz), then each bit writes the tone's word (REG_71) and no second tone (REG_72).
-static bool send_afsk(const uint8_t *frame, unsigned len, unsigned pre)
+static bool send_afsk(unsigned n, unsigned pre)
 {
 	Ax25Tx_t t;
 	const uint16_t mark = tone_word(1200), space = tone_word(2200);
 	uint32_t t0, tps = SYSTEM_TicksPerSec(), k = 0, late;
+	unsigned i = 0;
 	int lv;
 
 	if (!RADIO_TxTone(17, false))
 		return false;
-	AX25_TxStart(&t, frame, len, pre, 3u);
+	AX25_TxStart(&t, s_m->q[0].b, s_m->q[0].n, pre, n > 1u ? 1u : 3u);
 	t0 = SYSTEM_Raw();
-	while ((lv = AX25_TxNext(&t)) >= 0) {
+	for (;;) {
+		if ((lv = AX25_TxNext(&t)) < 0) {
+			const bool level = t.level;
+			if (++i >= n)
+				break;
+			AX25_TxStart(&t, s_m->q[i].b, s_m->q[i].n, 2u, i + 1u < n ? 1u : 3u);
+			t.level = level;         // the line goes on where it was
+			continue;
+		}
 		BK4819_WriteRegister(0x71, lv ? mark : space);
 		BK4819_WriteRegister(0x72, 0);
 		k++;
@@ -1157,29 +1213,35 @@ static bool send_afsk(const uint8_t *frame, unsigned len, unsigned pre)
 	return true;
 }
 
-static void air_send(void)           // the oldest one waiting
+static unsigned tx_pre(void)         // TXDELAY in flags, 6.67 ms each
 {
-	unsigned pre = ((uint32_t)s_txdelay * 3u + 19u) / 20u;   // a flag is 6.67 ms
-	const bool phone = s_m->q[0].phone;
-	const uint32_t no = s_m->q[0].no;
+	unsigned pre = ((uint32_t)s_txdelay * 3u + 19u) / 20u;
+
+	return pre < PRE_MIN ? PRE_MIN : pre > PRE_MAX ? PRE_MAX : pre;
+}
+
+static void air_send(void)           // the oldest one waiting, and what may go with it
+{
+	const unsigned pre = tx_pre();
 	const Vfo_t was = gVfo;
+	unsigned n;
 	bool ok;
 
-	if (pre < PRE_MIN)
-		pre = PRE_MIN;
-	if (pre > PRE_MAX)
-		pre = PRE_MAX;
+	n = batch(pre);
 	BK4819_WriteRegister(0x2B, s_keep2b);   // the radio's own filters while it transmits
 	vfo_here();
 	ok = RADIO_StartTx();
 	if (ok) {
-		ok = send_afsk(s_m->q[0].b, s_m->q[0].n, pre);
+		ok = send_afsk(n, pre);
 		RADIO_EndTx();
 	}
 	gVfo = was;
-	if (phone)
-		phone_out(no, ok ? P_SENT : P_REFUSED, NO_RADIO);
-	queue_drop(0);
+	for (unsigned i = 0; i < n; i++) {
+		if (s_m->q[0].phone)
+			phone_out(s_m->q[0].no, ok ? P_SENT : P_REFUSED, NO_RADIO);
+		queue_drop(0);
+	}
+	s_bin = false;
 	s_next = SYSTEM_Ms() + s_slot;   // the next one: a slot to listen first
 	RADIO_ProbeBegin();              // RADIO_StartTx ended the probe; listen again
 	RADIO_ProbeListen(s_freq);
@@ -1188,11 +1250,24 @@ static void air_send(void)           // the oldest one waiting
 	s_resync = 2;
 	s_seen = SYSTEM_Ms();            // the wire gets its time again
 	if (ok) {
-		s_txn++;
+		s_txn += n;
+		s_batch = (uint8_t)n;
 		s_note = 0;
 		s_redraw = true;
-	} else
+	} else {
+		s_den += n - 1u;
 		refuse("TX: REFUSED");
+	}
+}
+
+// The phone is in the middle of its next frame, which may go along with those that wait: it is worth waiting for, a keying of its own costs
+// 0.5 s. Over when the bytes stop for MORE_MS, when the queue is full, or when something waits that goes by itself anyway.
+static bool more_comes(uint32_t now)
+{
+	const Kin_t *k = &s_m->from[1];
+
+	return s_bt && s_bin && k->got && !k->bad && !k->port && s_m->q[0].phone && s_qn < QUEUE && now - s_bin_ms < MORE_MS &&
+	       !is_ui(&s_m->q[0]) && batch(tx_pre()) == s_qn;
 }
 
 static void csma(void)
@@ -1218,6 +1293,8 @@ static void csma(void)
 		s_next = now + s_slot;
 		return;
 	}
+	if (more_comes(now))             // looked at again in the next tick
+		return;
 	s_rnd = s_rnd * 1103515245u + 12345u;
 	if ((uint8_t)(s_rnd >> 24) <= s_persist)   // KISS: (P + 1) / 256. Up to 0.93 a P of 0 was never
 		air_send();
@@ -1483,6 +1560,9 @@ static void enter(void)
 	s_persist = 63u;
 	s_slot = 100u;
 	s_txn = s_den = s_pn = s_pout = 0;
+	s_bin_gap = 0;
+	s_bin = false;
+	s_batch = 0;
 	s_pwhy = 0;
 	s_set = 0;
 	s_ask = 0;
@@ -1627,8 +1707,16 @@ static AppsResult_t key(KEY_Code_t k)
 		s_redraw = true;
 	} else if (k == KEY_HASH && !s_in)   // a claimed # comes as edges (hash_edges), not here
 		rec_toggle();
-	else if (k == KEY_AB)
-		input_toggle();
+	else if (k == KEY_AB) {          // to the wire only when pressed again: without one soldered nothing is heard, and the choice is kept
+		if (!s_wire && !s_why && !(s_note == AB_ASK && SYSTEM_Ms() - s_say_ms < SAY_MS))
+			s_note = AB_ASK;
+		else {
+			input_toggle();
+			s_note = s_wire ? AB_WIRE : 0;
+		}
+		s_say_ms = SYSTEM_Ms();
+		s_redraw = true;
+	}
 	else if (k == KEY_VM) {
 		input_stop();                // its start can turn channel 15's other sources on again: the DAC is let go of after it
 		bt_set(!s_bt);
@@ -1869,20 +1957,22 @@ static uint32_t miss_rate(void)      // samples missing a second since the count
 // the most a bit was keyed late (0.01 ms), frames sent; samples the system had repeated, made a line; whether the system's Bluetooth
 // is on in its menu (1) and its serial link left on for the remote control (2). From 0.94, for the page: frames that came from the phone,
 // what became of the last 15 (P_, two bits each, the newest lowest), why the last refused one was (NO_), whether the phone may
-// transmit, and the frequency (10 Hz units).
+// transmit, and the frequency (10 Hz units). From 0.95: whether the input is the wire, the longest wait for more bytes of the phone within a frame or
+// while one waits since the last line (ms; none over PAUSE_MAX or over a transmission), frames in the last keying.
 static void diag(void)
 {
 	uint32_t v[] = { SYSTEM_Ms() - s_open, s_dg_gap, s_dg_own, s_dg_ovr, s_dg_rst, s_miss,
 	                 (uint32_t)(s_m->dual.d[0].ax.bad_fcs + s_m->dual.d[1].ax.bad_fcs), s_frames, s_fixed, s_dac_turns,
 	                 BLE_Interval(), BLE_Latency(), BLE_Dropped(), dac_sources(), s_pp, s_dac_fill, WIRE_Filled(), s_late, s_txn,
-	                 s_dac_held, (gMonBt ? 1u : 0u) | (s_remote ? 2u : 0u), s_pn, s_pout, s_pwhy, phone_may(), s_freq };
+	                 s_dac_held, (gMonBt ? 1u : 0u) | (s_remote ? 2u : 0u), s_pn, s_pout, s_pwhy, phone_may(), s_freq,
+	                 s_wire, s_bin_gap, s_batch };
 	char b[1u + 12u * sizeof v / sizeof v[0]], *o = Put(b, "D");
 
 	for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++)
 		o = PutInt(Put(o, " "), (int)cap(v[i], 0x7FFFFFFFu));
 	(void)kiss_put(K_HARD, (const uint8_t *)b, (unsigned)(o - b), (s_diag ? TO_CABLE : 0u) | (s_bdiag ? TO_PHONE : 0u));
 	s_diag_ms = SYSTEM_Ms();
-	s_dg_gap = s_dg_own = s_late = 0;
+	s_dg_gap = s_dg_own = s_late = s_bin_gap = 0;
 }
 
 static AppsResult_t tick_run(bool full)
@@ -1916,7 +2006,7 @@ static AppsResult_t tick_run(bool full)
 	if (SYSTEM_Ms() - s_stat >= STAT_MS) {
 		s_stat = SYSTEM_Ms();
 		s_redraw = true;
-		if (s_note == s_say && SYSTEM_Ms() - s_say_ms >= SAY_MS)
+		if ((s_note == s_say || s_note == AB_ASK || s_note == AB_WIRE) && SYSTEM_Ms() - s_say_ms >= SAY_MS)
 			s_note = 0;
 	}
 	if (full) {
