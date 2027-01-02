@@ -10,7 +10,8 @@
 // finds is listed and sent once.
 //
 // Bluetooth (0.7, V/M turns it on and off, kept): the same KISS frames to a phone, softtnc_ble.c. The phone may transmit too
-// (0.8), but only after 0 was pressed on the radio, since each opening of the app anew: anybody near can connect. Its commands are those
+// (0.8), but only after 0 was pressed on the radio, since each opening of the app anew: anybody near can connect. 0 held for 2 s (0.96)
+// keeps that for one frequency, also for the next openings, until 0 is pressed again; the frequency has to be the user's own choice, not a program's. Its commands are those
 // of the cable. SetHardware: D starts the diagnostics, d ends them, I and a number asks for a connection interval in ms (I500, or
 // I240 3: and three events the radio may skip while it has nothing to send), for measuring what a link costs the audio.
 // 0xEA and four bytes, Hz, the highest first: listen there (0.94, github.com/islandmagic/kiss-tnc-hw-cmd); 0xEB: back to what the user
@@ -62,7 +63,7 @@ static unsigned tw_rxbit(Ax25Rx_t *r, bool level);
 #include "radio/afsk.c"
 #undef AX25_RxBit
 
-#define APP_VERSION "0.95"
+#define APP_VERSION "0.96"
 #define APP_BT 1                     // under BLUETOOTH in the menu; the system leaves its own link alone while the app is open (enter)
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
@@ -104,6 +105,7 @@ static unsigned tw_rxbit(Ax25Rx_t *r, bool level);
 #define AIR_BYTES  700u              // the most in one keying, and the longest one (ms, without the stuffed bits: up to a fifth more, 2 % as a rule).
 #define AIR_MS     5000u             // One frame alone always fits
 #define MORE_MS    500u              // a keying waits for the rest of the phone's next frame so long after its last bytes (they come each 255 ms)
+#define HOLD_MS    2000u             // 0 held so long: the phone's leave to transmit is kept
 #define PAUSE_MAX  3000u             // ms: a longer pause of the phone is its user's, not the link's (which skips 1.8 s at most)
 #define SAY_MS     5000u             // the frequency allowed by 0 stays on the status row so long, then the counters are back
 #define DCD_HOLD   500u              // ms the channel counts as busy after them, or after the frame they started
@@ -117,6 +119,7 @@ static const char *const SRC_NAME[SRC_N + 1] = { "APRS", "VFO", "TYPED", "SET" }
 typedef struct {                     // what the app keeps between openings
 	uint8_t  src, flat;              // flat: bit 0 FLAT, 1 no repair, 2 the wire in place of the DAC, 3 Bluetooth on
 	uint32_t typed;                  // 10 Hz units, 0: none yet
+	uint32_t txf;                    // the phone may transmit here without 0 (it was held), 0: nowhere. Last: up to 0.95 there was none
 } Keep_t;
 
 typedef struct {                     // one more decision on a demodulator's two tones: its own bit clock and receiver
@@ -210,6 +213,8 @@ static bool     s_bt;                // Bluetooth on
 static uint32_t s_bkiss;             // frames given to the phone's link
 static bool     s_btx;               // the phone may transmit: 0 was pressed
 static uint32_t s_btx_f;             // on this frequency
+static bool     s_hold;              // 0 is down since its press
+static uint32_t s_hold_at, s_hold_ms;// the last look at it, and how long it is down
 static uint32_t s_set;               // the frequency a program set, 10 Hz units, or 0
 static bool     s_set_phone;         // the phone did, not the PC
 static uint8_t  s_ask;               // H_SET or H_RESTORE that waits for the queue to be sent, or 0
@@ -712,11 +717,14 @@ static uint32_t src_freq(uint8_t src)
 static void queue_clear(uint8_t why, bool phone);
 
 static uint8_t src_now(void) { return s_set ? (uint8_t)SRC_SET : s_keep.src; }
-static bool phone_may(void) { return s_btx && s_btx_f == s_freq; }
-
-static void say_tx(void)             // where the phone transmits now
+static bool phone_may(void)          // kept: only where the user's own choice is, so that a phone can't move the radio there and transmit
 {
-	APPS_FormatMhz(Put(s_say, "BT TX ON "), s_freq);
+	return (s_btx && s_btx_f == s_freq) || (s_bt && s_keep.txf && s_keep.txf == s_freq && s_keep.txf == src_freq(s_keep.src));
+}
+
+static void say_tx(const char *what) // where the phone transmits now
+{
+	APPS_FormatMhz(Put(s_say, what), s_freq);
 	s_say_ms = SYSTEM_Ms();
 	s_note = s_say;
 }
@@ -728,7 +736,7 @@ static void tune(void)
 	s_note = 0;
 	s_freq = src_freq(src_now());
 	if (phone_may())
-		say_tx();
+		say_tx("BT TX ON ");
 	if (!s_listen)
 		return;
 	RADIO_ProbeListen(s_freq);
@@ -1550,11 +1558,13 @@ static void enter(void)
 	const uint16_t io_need = (uint16_t)(offsetof(IoFeature_t, analog_stop) + sizeof(io->analog_stop));
 	const uint16_t se_need = (uint16_t)(offsetof(SerialFeature_t, release) + sizeof(se->release));
 
+	uint32_t kept;
+
 	s_frames = s_kiss = s_bkiss = 0;
 	s_bt = false;
 	s_def_frac = 0;
 	s_qn = 0;
-	s_btx = false;
+	s_btx = s_hold = false;
 	s_late = 0;
 	s_txdelay = 300u;                // until the host says: 300 ms of flags, p = 63, a 100 ms slot
 	s_persist = 63u;
@@ -1579,7 +1589,9 @@ static void enter(void)
 	s_entry[0] = 0;
 	s_dirty = false;
 	s_st = st && st->size >= offsetof(StorageFeature_t, save) + sizeof(st->save) ? st : 0;
-	if (!s_st || s_st->load(KEEP_KEY, &s_keep, sizeof s_keep) != sizeof s_keep || s_keep.src >= SRC_N
+	s_keep.txf = 0;
+	kept = s_st ? s_st->load(KEEP_KEY, &s_keep, sizeof s_keep) : 0;
+	if ((kept != sizeof s_keep && kept != offsetof(Keep_t, txf)) || s_keep.src >= SRC_N || (s_keep.txf && !LISTEN_OK(s_keep.txf))
 	    || (s_keep.typed && !LISTEN_OK(s_keep.typed)) || (s_keep.src == SRC_TYPED && !s_keep.typed))
 		memset(&s_keep, 0, sizeof s_keep);
 	s_diag = s_bdiag = false;
@@ -1671,6 +1683,36 @@ static void hash_edges(void)         // the claimed #: its presses arrive as edg
 				rec_toggle();
 }
 
+// 0 still down after its press (key() gives that at once, and not with the keys locked). Counted in short steps: a transmission holds the loop
+// for seconds, and the key may be let go meanwhile.
+static void hold_run(void)
+{
+	uint32_t now = SYSTEM_Ms(), step = now - s_hold_at;
+
+	s_hold_at = now;
+	if (!s_hold)
+		return;
+	if (!s_in || !s_bt || !(s_in->down() & INPUT_BIT(KEY_0))) {
+		s_hold = false;
+		return;
+	}
+	s_hold_ms += step < 50u ? step : 50u;
+	if (s_hold_ms < HOLD_MS)
+		return;
+	s_hold = false;
+	s_redraw = true;
+	if (s_freq != src_freq(s_keep.src)) {
+		s_btx = true;                // the press may have turned it off
+		s_btx_f = s_freq;
+		s_note = "NOT KEPT: SET BY APP";
+		return;
+	}
+	s_btx = false;                   // from now on by s_keep.txf, which UP and DOWN do not take along
+	s_keep.txf = s_freq;
+	save();
+	say_tx("TX KEPT ");
+}
+
 static AppsResult_t key(KEY_Code_t k)
 {
 	int d = KEY_Digit(k);
@@ -1686,13 +1728,24 @@ static AppsResult_t key(KEY_Code_t k)
 	if (!s_listen)
 		return APPS_STAY;
 	if (!d && !s_entry_n) {          // no frequency begins with it
-		s_btx = s_bt && !phone_may();
-		s_btx_f = s_freq;
-		s_note = s_bt ? "BT TX OFF" : "V/M: BLUETOOTH FIRST";
-		if (s_btx)
-			say_tx();
-		else
+		s_hold = s_bt;
+		s_hold_at = SYSTEM_Ms();
+		s_hold_ms = 0;
+		if (!s_bt)
+			s_note = "V/M: BLUETOOTH FIRST";
+		else if (!phone_may()) {
+			s_btx = true;
+			s_btx_f = s_freq;
+			say_tx("BT TX ON ");
+		} else {
+			s_btx = false;
+			if (s_keep.txf) {        // off is off: what was kept goes too
+				s_keep.txf = 0;
+				save();
+			}
+			s_note = "BT TX OFF";
 			queue_clear(NO_MORE, true);
+		}
 		s_redraw = true;
 	} else if (d >= 0)
 		digit(d);
@@ -1988,6 +2041,7 @@ static AppsResult_t tick_run(bool full)
 		return APPS_STAY;
 	}
 	hash_edges();
+	hold_run();
 	if (s_dac_on && (DAC_CON1 & DAC_LET))   // the system opened the output again
 		DAC_CON1 &= ~DAC_LET;
 	if (s_listen && !s_why)
@@ -2040,7 +2094,7 @@ static AppsResult_t tick_run(bool full)
 		if (s_fix)
 			Put(o, "+");
 	}
-	Show(0, b, s_entry_n ? COLOR_WARN : COLOR_ACCENT);
+	Show(0, b, s_entry_n ? COLOR_WARN : phone_may() ? COLOR_TX : COLOR_ACCENT);   // also under a message
 	if (s_note && !s_rec)
 		Show(1, s_note, COLOR_WARN);
 	else if (s_rec) {                // before any message: up to 0.71 BT ON hid it
@@ -2048,15 +2102,18 @@ static AppsResult_t tick_run(bool full)
 		PutInt(Put(o, " LOST "), (int)s_lost);
 		Show(1, b, COLOR_WARN);
 	} else {
-		o = PutInt(Put(b, "RX "), (int)s_frames);
-		if (s_bt)                    // -: nobody listens, +: the phone may transmit
-			o = PutInt(Put(o, !BLE_Listening() ? " BT- " : phone_may() ? " BT+ " : " BT "), (int)s_bkiss);
+		const bool may = phone_may();
+		o = PutInt(Put(b, "RX "), (int)(may ? cap(s_frames, 9999u) : s_frames));
+		if (may)                     // 21 at most
+			o = Put(o, BLE_Listening() ? " BT" : " BT-");
+		else if (s_bt)               // -: nobody listens
+			o = PutInt(Put(o, BLE_Listening() ? " BT " : " BT- "), (int)s_bkiss);
 		else if (s_se && s_fixed && s_kiss == s_frames)   // all of them went to the PC: how many were repaired
 			o = PutInt(Put(o, " FIX "), (int)s_fixed);
 		else
 			o = PutInt(Put(o, s_se ? " KISS " : " NO CABLE "), (int)s_kiss);
-		PutInt(Put(o, " TX "), (int)s_txn);
-		Show(1, b, s_qn ? COLOR_WARN : COLOR_TEXT);
+		PutInt(Put(o, may ? " TX ON " : " TX "), (int)(may ? cap(s_txn, 999u) : s_txn));
+		Show(1, b, s_qn ? COLOR_WARN : may ? COLOR_TX : COLOR_TEXT);
 	}
 	o = PutInt(Put(b, s_wire ? "PC6 " : "DAC "), (int)s_pp);
 	o = PutInt(Put(o, " PK "), (int)s_pk);
