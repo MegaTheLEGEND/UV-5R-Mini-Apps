@@ -33,5 +33,6 @@
   "needs": "SYS_Feature",
   "author": "@MegaTheLEGEND",
   "news": "3.0: its own app, and it talks as well as listens. Talking transmits; read the warning. Not yet tried with another radio.",
-  "system": "1.0.30"
+  "system": "1.0.30",
+  "picture": "nxdn96.png"
 }
