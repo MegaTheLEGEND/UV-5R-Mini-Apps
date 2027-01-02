@@ -458,7 +458,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l);
           for (n = 0; n < N - 55; n++)
             {
-              aout_buf[n] += Ws[n + N] * prev_mp->Ml[l] * mbe_osc_next (&o1);
+              aout_buf[n] += ws_ (n + N) * prev_mp->Ml[l] * mbe_osc_next (&o1);
             }
         }
       if (cv)                           // eq 132, 133
@@ -466,7 +466,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o2, cur_mp->PHIl[l] - cw0 * (float) (l * (N - 55)), cw0 * (float) l);
           for (n = 55; n < N; n++)
             {
-              aout_buf[n] += Ws[n] * cur_mp->Ml[l] * mbe_osc_next (&o2);
+              aout_buf[n] += ws_ (n) * cur_mp->Ml[l] * mbe_osc_next (&o2);
             }
         }
     }

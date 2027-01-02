@@ -6,6 +6,7 @@
 //   CRC-7: which of the superframe's four it is, 12 bits of an address (called, then calling), the kind of traffic
 #include "dv.h"
 #include "avoice.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 #ifndef ALONE
 #define ALONE 0.85f
@@ -208,3 +209,4 @@ bool MODE_Who(char *b)
 		number(put(b, " > "), s->to);
 	return true;
 }
+#pragma clang attribute pop

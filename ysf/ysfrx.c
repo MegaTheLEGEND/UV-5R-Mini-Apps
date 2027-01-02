@@ -10,6 +10,7 @@
 //   data   interleaved 20 deep, the convolutional code, a CRC-16; mixed with a pseudorandom sequence: who calls whom, over which repeater
 #include "dv.h"
 #include "avoice.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 #ifndef ALONE
 #define ALONE 0.8f
@@ -423,3 +424,4 @@ bool MODE_Who(char *b)
 		put(put(b, " > "), s->name[0]);
 	return true;
 }
+#pragma clang attribute pop

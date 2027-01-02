@@ -15,6 +15,7 @@
 #define APP_RxInternal() false
 #endif
 static bool s_wv_internal, s_wv_busy;
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 // No voice can come: the internal input has the speaker's converter. With Listen on (the web page) it goes to the phone.
 // Or to a Bluetooth speaker or headphones, with AUDIO LINK (spare[1] is 0 on a system that does not send the voice there).
@@ -129,4 +130,5 @@ static bool wv_key(KEY_Code_t k, bool on)                // on: the app holds th
 		wv_set();
 	return true;
 }
+#pragma clang attribute pop
 #endif

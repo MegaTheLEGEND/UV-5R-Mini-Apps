@@ -26,15 +26,15 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [CALC RPN](calcrpn) | a scientific calculator in reverse Polish notation | Tools |
 | [CALC HEX](calchex) | a programmer's calculator: hex, decimal, octal and binary at once, 8 to 32 bits | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Digital |
-| [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [D-STAR](dstar) | D-STAR talk and listen, with names and messages. Talking transmits; not yet tried with another maker's radio | Listen |
 | [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DODGE](dodge) | a game | Games |
-| [DPMR](dpmr) | dPMR calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [DPMR](dpmr) | dPMR talk and listen. Talking transmits; not yet tried with another maker's radio | Listen |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
 | [LEVEL](level) | signal levels, to compare antennas | Tools |
 | [MARCO POLO](marco_polo) | **Experimental; it answers by itself while open.** A two-way signal test between two radios, and an A/B antenna comparison | Tools |
 | [LOCKEE](lockee) | a radio locked to a few channels (children, a company, an event): channels and PTT only, a PIN for the owner; a home screen | Tools |
-| [M17](m17) | M17 calls with voice (Codec 2); receive only; **no voice on the speaker without the wire mod** | Listen |
+| [M17](m17) | M17 talk and listen (Codec 2). Talking transmits; not yet tried with another maker's radio | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MAXI HOME](maxihome) | the normal screen in very large letters, with its quick keys; a home screen | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
@@ -61,7 +61,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [TORCH MORSE](torch_morse) | text you type, sent in Morse with the flashlight | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
-| [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
+| [YSF](ysf) | Yaesu System Fusion talk and listen (DN and VW); needs system 1.0.30. Talking transmits; not yet tried with another maker's radio | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [2.4G FINDER](finder) | experimental: how strong one 2.4 GHz signal is, to walk toward it (a Wi-Fi router, a wireless camera); receive only, not while a phone is connected | Tools |
 | [2.4G SCOPE](scope24) | experimental: what is on the air from 2400 to 2483 MHz (Wi-Fi, Bluetooth), seen with the radio's own Bluetooth receiver; receive only, not while a phone is connected | Tools |
@@ -73,8 +73,9 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
 | [MINI SIEGE](minisiege) | a small medieval strategy game | Games |
 | [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
-| [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [P25](p25) | **Tested on real radios.** P25 Phase 1 calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [NXDN48](nxdn) | NXDN48 talk and listen, with sweep and trunk following. Talking transmits; not yet tried with another maker's radio | Listen |
+| [NXDN96](nxdn96) | NXDN96 talk and listen, with sweep and trunk following; needs system 1.0.30. Talking transmits; not yet tried with another maker's radio | Listen |
+| [P25](p25) | P25 Phase 1 talk and listen, with sweep and trunk following. Talking transmits; not yet tried with another maker's radio | Listen |
 | [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DMR-E](dmre) | experimental: DMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DPMR-E](dpmre) | experimental: dPMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |

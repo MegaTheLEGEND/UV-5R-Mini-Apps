@@ -1,11 +1,9 @@
 {
-  "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "P25",
   "title": "P25",
-  "version": "2.3",
-  "author": "@MegaTheLEGEND",
+  "version": "3.0",
   "category": "Listen",
-  "description": "P25 Phase 1. Finds control channels, shows the site and follows calls to their voice channel. Tested with the wire mod on real radios. Shows the talkgroup and caller. Encrypted calls are marked and stay silent. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
+  "description": "P25 Phase 1 voice radio: talk from the built-in microphone, talkgroups, private calls, your channels and zones. Hearing voice on the speaker needs the wire mod. Free at github.com/MegaTheLEGEND.",
   "sources": [
     "p25.c",
     "c4fm.c",
@@ -22,11 +20,18 @@
     "mbelib_const.h",
     "imbe7200x4400_const.h",
     "ecc_const.h",
-    "systems.h",
+    "alloc.h",
     "wirevol.h",
-    "wirecheck.h"
+    "tx.c",
+    "frame.c",
+    "frame.h",
+    "imbe.cpp",
+    "imbe.hpp",
+    "radio25.h",
+    "trunk.h"
   ],
   "needs": "SYS_Feature",
-  "news": "Without the wire mod, the voice also goes to a Bluetooth speaker or headphones connected with AUDIO LINK 2.7. Needs the newest firmware.",
+  "author": "@MegaTheLEGEND",
+  "news": "3.0: talks as well as listens. Talking transmits; read the warning. Not yet tried with another maker's radio.",
   "picture": "p25.png"
 }

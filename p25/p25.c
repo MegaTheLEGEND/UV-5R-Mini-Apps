@@ -1,71 +1,122 @@
-// P25: P25 Phase 1 from the selected RX input. The system reads it 24 000 times a second
-// in an interrupt; c4fm.c finds the frames, tsbk.c reads the control channel.
-//
-// On the radio:  MENU listens on the side's frequency (again: stops)     1 scans the sites in systems.h, or what the sweep found
-//                2 sweeps 5 MHz up from the side's frequency             3 follows the strongest control channel found: each call
-//                * turns the levels upside down                          EXIT stops, or leaves
-// From a PC (the cable, tools/radiomon.py `!app ...`; the radio does nothing else meanwhile):
-//   f F       listen on F (10 Hz units)                 x   stop            l SEC  decode that long (up to 40)     s  the totals
-//   q F       probe F (1.5 s each way up)
-//   n         probe the list once, a line each          w LO HI   sweep LO..HI (12.5 kHz steps, at most 2 MHz; decodes what stands 8 dB over the floor)
-//   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
-//   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
-//   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
-#define APP_VERSION "2.3"
-#define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
-#define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
+// P25: P25 Phase 1 voice as a radio of its own. Listens on the radio's channel or frequency (the same memories
+// and zones as the main screen), talks from the built-in microphone, and keeps its own talkgroups, ID and NAC.
+// MODULATION offers it: on such a channel the main screen hears P25, and PTT opens this.
+#define APP_VERSION "3.0"
+#define APP_MODE 1
+#define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "driver/bk4819.h"
 #include "driver/system.h"
+#include "driver/extflash.h"
+#include "driver/gpio.h"
+#include "board.h"
+#include "ui/textentry.h"
 #include "c4fm.h"
 #include "tsbk.h"
 #include "voice.h"
 #include "platform/jl_sdk/fmrx.h"
-#include "systems.h"
+
+// A module is built with the default colors (ui/theme.h): the ones set on this radio are read as the app opens.
+static uint16_t s_col[THEME_COUNT];
+static void theme_read(void)
+{
+	const ThemeFeature_t *t = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 1);
+
+	for (unsigned i = 0; i < THEME_COUNT; i++)
+		s_col[i] = t ? t->get(i) : i >= THEME_TEXT ? 0xFFFFu : 0u;   // without themes: white on black
+}
+#undef COLOR_BG
+#undef COLOR_BAR
+#undef COLOR_TEXT
+#undef COLOR_DIM
+#undef COLOR_FAINT
+#undef COLOR_ACCENT
+#undef COLOR_INFO
+#undef COLOR_RX
+#undef COLOR_TX
+#undef COLOR_WARN
+#define COLOR_BG     s_col[THEME_BG]
+#define COLOR_BAR    s_col[THEME_BAR]
+#define COLOR_TEXT   s_col[THEME_TEXT]
+#define COLOR_DIM    s_col[THEME_DIM]
+#define COLOR_FAINT  s_col[THEME_FAINT]
+#define COLOR_ACCENT s_col[THEME_ACCENT]
+#define COLOR_INFO   s_col[THEME_INFO]
+#define COLOR_RX     s_col[THEME_RX]
+#define COLOR_TX     s_col[THEME_TX]
+#define COLOR_WARN   s_col[THEME_WARN]
+
 #include "wirevol.h"
-#include "wirecheck.h"
+#ifndef SYS_FEATURE_RX_AUDIO                              // old headers would build an app that always listens to the wire
+#error "P25: build with a checkout that has RX AUDIO (module/feature.h)"
+#endif
+#include "radio25.h"
+#include "radio/radio.h"
 
 void *malloc(size_t n);
 void free(void *p);
 
-#define NHIT    6u
-#define NLOG    5u
-#define NSKIP   8u                                       // talkgroups not followed
-#define OVER    8                                        // dB over the noise floor: the sweep decodes such a channel
-#define SITES   (sizeof SITE / sizeof SITE[0])
-#define GROUPS  (sizeof GROUP / sizeof GROUP[0])
+#define KEPT_KEY  0x35325031u                            // "1P25"
+#define NTG       6u
+#define NLOG      6u
+#define HOLD_MS   3000u                                  // a call stays up this long without a frame
 
-typedef struct { uint32_t f; int16_t dbm; uint16_t nac; uint8_t tsbk, ldu; } Hit_t;
-typedef struct { uint16_t tg, secs; uint32_t src, f; bool enc; } Call_t;
+enum { SQ_NAC, SQ_ANY, SQ_TG };
+enum { CALL_GROUP, CALL_PRIVATE, CALL_ALL };
+
+typedef struct { uint16_t id; char name[12]; } Group_t;
+typedef struct {
+	uint16_t tg, nac;
+	uint32_t id, unit;                   // my radio's ID, and the one a private call goes to
+	uint8_t  sq, call, low, vol;
+	Group_t  g[NTG];
+} Kept_t;
+typedef struct { uint32_t src, at, dst; uint8_t flags; } Log_t;   // flags: 1 private, 2 encrypted, 4 emergency
+
+static Kept_t s_k, s_saved;
+static Log_t  s_log[NLOG];
+static uint8_t s_nlog;
+static const InputFeature_t *s_in;
+
+// ---- what is on the screen ----
+enum { V_HOME, V_SET, V_GROUPS, V_CALLS };
+static uint8_t  s_view, s_row, s_edit;   // edit: 0 none, 1 digits, 2 a name
+static uint32_t s_num;
+static TextEntry_t s_te;
+static char     s_name[12];
+static bool     s_dirty, s_first;   // s_first: opened with PTT still down
+static uint32_t s_open_ms;
+static uint32_t s_note_ms;
+static uint8_t  s_drawn = 0xFF;              // the view on the screen: another clears it first
+static const LightFeature_t *s_led;
+static const char *s_note;
+
+// ---- the call being heard ----
+static uint32_t s_src, s_dst, s_heard_ms;
+static uint8_t  s_flags, s_alg;
+static bool     s_rx_on, s_enc, s_private;
 
 static void    *s_rx;
-static Hit_t    s_hit[NHIT];
-static Call_t   s_log[NLOG];
-static uint8_t  s_nh, s_nlog, s_mode, s_row;           // mode: 0 still, 1 list, 2 sweep, 3 follow, 4 listen
-static uint32_t s_freq, s_now, s_at, s_cc, s_miss, s_next, s_lo;
-static uint16_t s_keep2b, s_keep43, s_keep48;
-static int16_t  s_dbm, s_floor = -100;                  // s_floor: the quietest channel the sweep has met
-static bool     s_on, s_stream, s_inv, s_enc;
+static bool     s_inv;
 
-// voice: frames queued as they come, made into sound one at a time between the decoder's turns, the sound kept here and handed to the
-// system's DAC queue (64 ms) as it empties
-#define VQ      48u                                      // voice frames waiting (a P25 voice unit brings nine at once)
-#define PCMN    2048u                                    // samples kept, 256 ms
-#define LEAD    1360u                                     // 170 ms made before the speaker starts
+// voice: frames queued as they come, made into sound between the decoder's turns, handed to the system's DAC queue
+#define VQ      48u
+#define PCMN    2048u
+#define LEAD    1360u
 static uint8_t  (*s_vq)[18];
 static int16_t  *s_pcm;
 static void     *s_vroom;
-static volatile uint32_t s_pin, s_pout;                   // the sound made, and gone on to the DAC (feed(), in the interrupt)
+static volatile uint32_t s_pin, s_pout;
 static volatile bool s_feed;
-static uint32_t s_vin, s_vout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
-static bool     s_play = true, s_sound, s_hold;
-static uint32_t s_got_ms;                                // when the last voice frame came
-static uint32_t s_src;
-static uint16_t s_tg;
+static uint32_t s_vin, s_vout;
+static bool     s_sound, s_hold;
+static uint32_t s_got_ms;
 
-static uint32_t ms(void)                                 // the app's clock stands still while it holds the radio: this one runs
-{                                                        // (on past the raw count's own end, after three hours)
+// Made small, all of this file: the app is near its 48 KB, and its work is in the decoder and the encoder.
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+static uint32_t ms(void)
+{
 	static uint32_t last, rest, total;
 	uint32_t now = SYSTEM_Raw(), per = SYSTEM_TicksPerSec() / 1000u;
 
@@ -79,137 +130,115 @@ static uint32_t ms(void)                                 // the app's clock stan
 }
 
 // ---- what the decoder hands over ----
+static bool    s_following;                              // on a call from a grant: every voice frame is wanted
+static bool for_me(void)
+{
+	if (s_following)
+		return true;
+	if (s_k.sq == SQ_NAC && gC4fm.nac != s_k.nac)
+		return false;
+	if (s_private)
+		return s_dst == s_k.id;
+	return s_k.sq != SQ_TG || !s_dst || s_dst == s_k.tg || s_dst == 0xFFFFu;
+}
+
 void C4FM_Tsbk(const uint8_t m[10]) { P25_Tsbk(m, ms()); }
 void C4FM_Lc(const uint8_t lc[9])
 {
-	if (!(lc[0] & 0x3Fu)) {                          // group voice: talkgroup in 4-5, source in 6-8
-		s_tg = (uint16_t)(lc[4] << 8 | lc[5]);
-		s_src = (uint32_t)lc[6] << 16 | (uint32_t)lc[7] << 8 | lc[8];
+	static uint8_t last[9];
+	const unsigned lco = lc[0] & 0x3Fu;
+	bool same = true;
+
+	if (lco != 0u && lco != 3u)
+		return;
+	for (unsigned i = 0; i < 9u; i++) {
+		same &= i == 1u || i == 2u || i == 3u && lco == 0u || last[i] == lc[i];
+		last[i] = lc[i];
 	}
+	if (!same)
+		return;
+	s_private = lco == 3u;
+	s_dst = s_private ? (uint32_t)lc[3] << 16 | (uint32_t)lc[4] << 8 | lc[5] : (uint32_t)(lc[4] << 8 | lc[5]);
+	s_src = (uint32_t)lc[6] << 16 | (uint32_t)lc[7] << 8 | lc[8];
+	s_flags = (uint8_t)((s_private ? 1u : 0u) | (lc[2] & 0x40u ? 2u : 0u) | (!s_private && lc[2] & 0x80u ? 4u : 0u));
+	if (lc[2] & 0x40u)
+		s_enc = true;
 }
-// These words are read without their Reed-Solomon correction, so one wrong bit looks like an algorithm: the same known one twice in a
-// row mutes, and "clear" (0x80) unmutes at once.
-static uint8_t  s_alg;
+
+// Read without Reed-Solomon correction, so one wrong bit looks like an algorithm: the same one twice in a row mutes.
 void C4FM_Es(const uint8_t es[12])
 {
-	uint8_t a = es[9];
+	const uint8_t a = es[9];
 
 	if (a == 0x80u || a == 0)
 		s_enc = false;
 	else if (a == s_alg && (a == 0x81u || a == 0x83u || a == 0x84u || a == 0x85u || a == 0x9Fu || a == 0xAAu))
-		s_enc = true;                                    // DES, 3DES, AES-256, AES-128, DES-XL, ADP
+		s_enc = true;
 	s_alg = a;
 }
+
 void C4FM_Voice(const uint8_t bits[18])
 {
-	static const char H[] = "0123456789ABCDEF";
-	char b[44], *o = b;
-
-	if (!wv_mute() && s_play && !s_enc && s_vq) {
-		if (s_vin - s_vout < VQ) {
-			for (unsigned i = 0; i < 18u; i++)
-				s_vq[s_vin % VQ][i] = bits[i];
-			s_vin++;
-			s_got_ms = ms();
-		} else
-			s_vlost++;
-	}
-	if (!s_stream)
+	if (!for_me())
 		return;
-	*o++ = '@';
-	*o++ = 'a';
-	*o++ = ' ';
-	for (unsigned i = 0; i < 18u; i++) {
-		*o++ = H[bits[i] >> 4];
-		*o++ = H[bits[i] & 15u];
+	s_heard_ms = ms();
+	if (!wv_mute() && !s_enc && s_vq && s_vin - s_vout < VQ) {
+		for (unsigned i = 0; i < 18u; i++)
+			s_vq[s_vin % VQ][i] = bits[i];
+		s_vin++;
+		s_got_ms = s_heard_ms;
 	}
-	*o = 0;
-	MON_Line(b);
 }
 
-// ---- the receiver and the wire ----
-static const char *num(const char *s, uint32_t *v)
+// ---- sound ----
+static void feed(void)                                   // in the wire's interrupt
 {
-	while (*s == ' ')
-		s++;
-	for (*v = 0; *s >= '0' && *s <= '9'; s++)
-		*v = *v * 10u + (uint32_t)(*s - '0');
-	return s;
-}
-
-static char *fq(char *o, uint32_t f)                     // 85101250 -> "851.01250"
-{
-	uint32_t r = f % 100000u;
-	o = PutInt(o, (int)(f / 100000u));
-	*o++ = '.';
-	for (uint32_t d = 10000u; d; d /= 10u)
-		*o++ = (char)('0' + r / d % 10u);
-	*o = 0;
-	return o;
-}
-
-static void wait_ms(uint32_t ms)
-{
-	uint32_t t0 = SYSTEM_Raw(), n = (uint32_t)(((uint64_t)SYSTEM_TicksPerSec() * ms) / 1000u);
-	while (SYSTEM_Raw() - t0 < n)
-		;
-}
-
-static int16_t dbm(void) { return (int16_t)((int)(BK4819_ReadRegister(0x67) & 0x1FFu) / 2 - 160); }
-
-// The wire hears the chip's audio output, which lies before the speaker's amplifier. So the amplifier stays off until there is a voice
-// (FMRX_PcmStart turns it on, FMRX_PcmStop off): no hiss between the calls. RADIO_ProbeListen turns both on, with 0 both off again.
-static void hear(uint32_t f)
-{
-	RADIO_ProbeListen(f);
-	uint16_t af = BK4819_ReadRegister(0x47);
-	RADIO_ProbeListen(0);
-	BK4819_WriteRegister(0x47, af);
-}
-
-static void listen(uint32_t f)                           // squelch open, the receive filters off, the 12.5 kHz filter
-{
-	if (!s_on) {
-		RADIO_ProbeBegin();
-		s_keep2b = BK4819_ReadRegister(0x2B);
-		s_keep43 = BK4819_ReadRegister(0x43);
-		s_keep48 = BK4819_ReadRegister(0x48);
+	while (s_pout != s_pin) {
+		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
+		if (k > PCMN - at)
+			k = PCMN - at;
+		n = FMRX_PcmPut(s_pcm + at, k);
+		s_pout += n;
+		if (n < k)
+			break;
 	}
-	s_on = true;
-	s_freq = s_now = f;
-	hear(f);
-	BK4819_WriteRegister(0x2B, (uint16_t)(s_keep2b | 0x0700u));
-	BK4819_WriteRegister(0x43, 0x4048);
-	wv_set();                                            // the chip's own sound down, to the level of keys 7 and 8 (wirevol.h)
-}                                                        // the decoded voice (the processor's DAC) over it; the wire still decodes
-
-// LISTENING decodes without a break: the wire and the decoder run on between the app's turns, and the screen is drawn a row
-// at a time beside them. (1.4 decoded a second, stopped, drew and began again, and lost the frames in between.)
-static bool     s_cont;
-
-static void cont_stop(void)
-{
-	if (!s_cont)
-		return;
-	WIRE_Stop();
-	s_cont = false;
 }
 
-static void quiet(void)
+static void play(void)                                   // with a head start: frames come nine every 180 ms
 {
-	cont_stop();
-	if (!s_on)
-		return;
-	BK4819_WriteRegister(0x2B, s_keep2b);
-	BK4819_WriteRegister(0x43, s_keep43);
-	BK4819_WriteRegister(0x48, s_keep48);
-	RADIO_ProbeEnd();
-	s_on = false;
+	const uint32_t have = s_pin - s_pout;
+
+	if (!s_sound || (!have && FMRX_PcmQueued() == 0u))
+		s_hold = true, s_feed = false;
+	if (s_hold) {
+		if (!have || (have < LEAD && (s_vout != s_vin || ms() - s_got_ms < 250u)))
+			return;
+		if (!s_sound)
+			s_sound = FMRX_PcmStart();
+		if (!s_sound)
+			return;
+		s_hold = false;
+	}
+	s_feed = WIRE_On();
+	if (!s_feed)
+		feed();
 }
 
-static void feed(void);
+static void sound(void)
+{
+	for (unsigned done = 0; done < (s_vin - s_vout > 6u ? 8u : 3u) && s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u; done++) {
+		int16_t out[160];
 
-static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt (driver/wire.h): into the decoder's ring
+		VOICE_Frame(s_vq[s_vout++ % VQ], out);
+		for (unsigned i = 0; i < 160u; i++)
+			s_pcm[(s_pin + i) % PCMN] = out[i];
+		s_pin += 160u;
+		C4FM_Poll();
+	}
+	play();
+}
+
+static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt: into the decoder
 {
 	int16_t b[WIRE_BLOCK];
 
@@ -224,537 +253,71 @@ static void tap(const int16_t *x, uint32_t n)            // in the wire's interr
 		feed();
 }
 
-// The sound on to the system's DAC queue, in the wire's interrupt: that queue is 64 ms, and a turn of the main loop is longer in a
-// busy call (the speaker ran dry and frames were dropped: one NRF radio, 2026-12-26). play() says when.
-static void feed(void)
+// ---- the receiver: the radio stays tuned by the system (channel, zone, tones), the app opens its filters and listens ----
+static bool     s_wire, s_parked;
+static bool     s_known;                                 // the input is known: its icon is shown
+static bool     s_waiting;                               // opened by PTT: the receiver not started yet
+
+static void regs(void)
 {
-	while (s_pout != s_pin) {
-		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
-		if (k > PCMN - at)
-			k = PCMN - at;
-		n = FMRX_PcmPut(s_pcm + at, k);
-		s_pout += n;
-		if (n < k)
-			break;
-	}
-}
-
-// The sound on to the DAC, with a head start: frames come in bunches (nine every 180 ms), so without some in hand
-// the speaker runs dry before each bunch and the voice is chopped. LEAD samples are made first, and again whenever it ran dry.
-static void play(void)
-{
-	uint32_t have = s_pin - s_pout;
-
-	if (!s_sound || (!have && FMRX_PcmQueued() == 0u))
-		s_hold = true, s_feed = false;
-	if (s_hold) {
-		if (!have || (have < LEAD && (s_vout != s_vin || ms() - s_got_ms < 250u)))
-			return;                                      // more of the call is still to come
-		if (!s_sound)
-			s_sound = FMRX_PcmStart();
-		if (!s_sound)
-			return;
-		s_hold = false;
-	}
-	s_feed = WIRE_On();
-	if (!s_feed)                                         // no interrupt to do it
-		feed();
-}
-
-// Voice frames into sound while there is room: up to three a turn, eight once more than six wait (in a busy call a turn takes
-// 60 ms and more; one a turn was too few once it took longer than a frame's 20 ms). The sound then on to the DAC.
-static void sound(void)
-{
-	for (unsigned done = 0; done < (s_vin - s_vout > 6u ? 8u : 3u) && s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u; done++) {
-		int16_t out[160];
-		uint32_t t = SYSTEM_Raw(), us;
-
-		VOICE_Frame(s_vq[s_vout++ % VQ], out);
-		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
-		s_vus_sum += us;
-		if (us > s_vus_max)
-			s_vus_max = us;
-		s_nvoice++;
-		for (unsigned i = 0; i < 160u; i++)
-			s_pcm[(s_pin + i) % PCMN] = out[i];
-		s_pin += 160u;
-		C4FM_Poll();                                     // the signal read between: a frame takes 9 ms
-	}
-	play();
-}
-
-static void sound_end(void)                              // the call is over: the amplifier off once what was made has played
-{
-	if (s_sound && s_vout == s_vin && s_pout == s_pin && ms() - s_got_ms > 500u && FMRX_PcmQueued() == 0u) {
-		s_feed = false, FMRX_PcmStop();
-		s_sound = false;
-	}
-}
-
-static void decode_ms(uint32_t len)                      // the wire's samples through the decoder for ms; the radio waits meanwhile
-{
-	uint32_t t0 = ms();
-
-	cont_stop();
-	C4FM_Reset(s_rx);
-	if (!wv_start(tap)) {
-		s_miss = 0xFFFFFFFFu;
-		return;
-	}
-	while (ms() - t0 < len) {
-		C4FM_Poll();
-		sound();
-		SYSTEM_WatchdogClear();
-	}
-	WIRE_Stop();
-	C4FM_Poll();
-	s_miss = WIRE_Filled() + gC4fm.lost;
-	sound_end();
-}
-
-static bool cont_go(uint32_t f)                          // decoding on f from here on, the wire running on over a retune
-{
-	if (s_cont && s_freq == f)
-		return true;
-	listen(f);
-	C4FM_Reset(s_rx);
-	if (!s_cont) {
-		if (!wv_start(tap)) {
-			s_miss = 0xFFFFFFFFu;
-			return false;
-		}
-		s_cont = true;
-	}
-	return true;
-}
-
-static void cont_turn(void)                              // what came since the last turn
-{
-	C4FM_Poll();
-	sound();
-	sound_end();
-	s_miss = WIRE_Filled() + gC4fm.lost;
-}
-
-static void cont_run(void)                               // LISTENING, every turn of the app
-{
-	if (cont_go(gVfo.freq))
-		cont_turn();
-}
-
-// ---- finding P25 ----
-static bool p25_seen(void) { return gC4fm.tsbk_ok >= 2u || gC4fm.ldus >= 2u; }
-
-static void keep_hit(uint32_t f)
-{
-	unsigned i;
-	for (i = 0; i < s_nh && s_hit[i].f != f; i++)
-		;
-	if (i == s_nh) {
-		if (s_nh < NHIT)
-			s_nh++;
-		else
-			for (i = 0; i + 1u < NHIT; i++)
-				s_hit[i] = s_hit[i + 1u];
-		i = s_nh - 1u;
-	}
-	s_hit[i].f = f;
-	s_hit[i].dbm = s_dbm;
-	s_hit[i].nac = gC4fm.nac;
-	s_hit[i].tsbk = (uint8_t)(gC4fm.tsbk_ok > 255u ? 255u : gC4fm.tsbk_ok);
-	s_hit[i].ldu = (uint8_t)(gC4fm.ldus > 255u ? 255u : gC4fm.ldus);
-}
-
-static bool probe(uint32_t f, bool say)                  // 1.5 s each way up
-{
-	char b[100], *o;
-	bool inv0 = s_inv, got = false;
-
-	listen(f);
-	wait_ms(60);
-	s_dbm = dbm();
-	for (unsigned t = 0; t < 2u && !got; t++) {
-		s_inv = t ? !inv0 : inv0;
-		decode_ms(1500);
-		got = p25_seen();
-		if (say) {
-			o = fq(Put(b, "@n "), f);
-			o = PutInt(Put(o, " dbm "), s_dbm);
-			o = PutInt(Put(o, " syncs "), (int)gC4fm.syncs);
-			o = PutInt(Put(o, " tsbk "), (int)gC4fm.tsbk_ok);
-			o = PutInt(Put(o, " ldu "), (int)gC4fm.ldus);
-			o = PutInt(Put(o, " nac "), gC4fm.nac);
-			o = PutInt(Put(o, " inv "), s_inv);
-			Put(o, got ? " P25" : "");
-			MON_Line(b);
-		}
-	}
-	if (got)
-		keep_hit(f);
-	else
-		s_inv = inv0;
-	return got;
-}
-
-static uint32_t sweep(uint32_t lo, uint32_t hi, uint32_t most, bool say)   // returns where it stopped
-{
-	char b[50], *o;
-	uint32_t f = lo, n = 0;
-	int16_t low = 0;
-
-	for (uint32_t g = lo; g <= hi && g < lo + 32u * 1250u; g += 1250u) {   // the floor: the quietest of the first 32
-		listen(g);
-		wait_ms(25);
-		if (dbm() < low)
-			low = dbm();
-		SYSTEM_WatchdogClear();
-	}
-	s_floor = low;
-	for (; f <= hi && n < most; f += 1250u, n++) {
-		listen(f);
-		wait_ms(25);
-		s_dbm = dbm();
-		SYSTEM_WatchdogClear();
-		if (s_dbm < s_floor)
-			s_floor = s_dbm;
-		if (s_dbm < s_floor + OVER)
-			continue;
-		if (say) {
-			o = fq(Put(b, "@w "), f);
-			PutInt(Put(o, " dbm "), s_dbm);
-			MON_Line(b);
-		}
-		probe(f, say);
-	}
-	return f;
-}
-
-// ---- following a control channel ----
-static const char *group(uint16_t tg)
-{
-	for (unsigned i = 0; i < GROUPS; i++)
-		if (GROUP[i].tg && GROUP[i].tg == tg)
-			return GROUP[i].name;
-	return 0;
-}
-
-static void say_call(const char *what, const Call_t *c)
-{
-	char b[100], *o;
-
-	o = PutInt(Put(Put(b, what), " tg "), c->tg);
-	o = PutInt(Put(o, " src "), (int)c->src);
-	o = fq(Put(o, " f "), c->f);
-	o = PutInt(Put(o, " secs "), c->secs);
-	Put(o, c->enc ? " encrypted" : "");
-	MON_Line(b);
-}
-
-// Every turn of the app, decoding without a break. (Until 1.5 it decoded a second, stopped, and began again: at each second a part of the
-// call was lost, and the call's start before the second on the control channel was over.)
-#define CALL_WAIT 1500u                                  // ms on a voice channel without any voice before going back,
-#define CALL_OVER 1000u                                  // and after its last voice
-static Call_t   s_c;                                     // the call it is on
-static bool     s_oncall;
-static uint32_t s_call_t, s_heard, s_ldus, s_last_end, s_seen;   // s_seen: grants before this are over
-static uint16_t s_last_tg;
-static uint16_t s_group;                                 // follow this talkgroup alone (key 5); 0: every one
-static struct { uint16_t tg; uint32_t until; } s_no[NSKIP];   // not followed: encrypted, for a minute; or skipped with key 6 (until 0)
-static uint8_t  s_no_i;
-static bool     s_leave;                                 // key 6: on with the next call
-static uint32_t s_nenc;                                  // encrypted calls passed over
-
-static bool skipped(uint16_t tg)
-{
-	for (unsigned i = 0; i < NSKIP; i++)
-		if (s_no[i].tg == tg && (!s_no[i].until || (int32_t)(s_no[i].until - ms()) > 0))
-			return true;
-	return false;
-}
-
-static void skip(uint16_t tg, uint32_t until)            // the oldest makes room
-{
-	unsigned i = 0;
-
-	while (i < NSKIP && s_no[i].tg != tg)
-		i++;
-	if (!tg || (i < NSKIP && skipped(tg) && until))
-		return;
-	if (i == NSKIP) {
-		i = s_no_i;
-		s_no_i = (uint8_t)((s_no_i + 1u) % NSKIP);
-	}
-	s_no[i].tg = tg;
-	s_no[i].until = until;
-}
-
-static void follow_start(void)
-{
-	cont_stop();
-	s_oncall = false;
-	s_last_tg = 0;
-	s_seen = ms();
-	s_group = 0;
-	s_leave = false;
-	s_nenc = 0;
-	for (unsigned i = 0; i < NSKIP; i++)
-		s_no[i].tg = 0;
-}
-
-static void follow_turn(bool say)
-{
-	uint32_t now;
-
-	if (!cont_go(s_oncall ? s_c.f : s_cc))
-		return;
-	cont_turn();
-	now = ms();
-	if (!s_oncall) {                                     // the control channel: the newest call with a frequency, at once
-		for (unsigned i = 0; i < P25_CALLS; i++) {
-			const P25Call_t *g = &gP25.call[i];
-			if (!g->tg || (int32_t)(g->at - s_seen) < 0 || !g->freq || g->freq == s_cc)
-				continue;
-			if (g->slots > 1u || (s_group && g->tg != s_group) || skipped(g->tg))   // Phase 2 voice is not for this app
-				continue;
-			if (g->opts & 0x40u) {                       // nothing to hear
-				skip(g->tg, (now + 60000u) | 1u);
-				s_nenc++;
-				continue;
-			}
-			if (g->tg == s_last_tg && now - s_last_end < 2000u && !s_group)   // just left it: give the next one a chance
-				continue;
-			s_c = (Call_t){ g->tg, 0, g->src, g->freq, false };
-			if (say)
-				say_call("@g grant", &s_c);
-			s_tg = 0;
-			s_src = 0;
-			s_enc = false;
-			s_alg = 0;
-			s_ldus = 0;
-			s_call_t = s_heard = now;
-			s_oncall = true;
-			return;
-		}
-		return;
-	}
-	if (gC4fm.ldus != s_ldus) {
-		s_ldus = gC4fm.ldus;
-		s_heard = now;
-	}
-	if (s_tg) {
-		s_c.tg = s_tg;
-		s_c.src = s_src ? s_src : s_c.src;
-	}
-	s_c.enc |= s_enc;
-	s_c.secs = (uint16_t)((s_heard - s_call_t + 999u) / 1000u);
-	if (s_enc || s_leave) {                              // encrypted: an update does not say so, the call itself does
-		if (s_enc)
-			skip(s_c.tg, (now + 60000u) | 1u), s_nenc++;
-		s_leave = false;
-		if (s_sound)
-			s_feed = false, FMRX_PcmStop();
-		s_sound = s_feed = false;
-		s_vout = s_vin;
-		s_pout = s_pin;
-	} else if (now - s_heard < (s_ldus ? CALL_OVER : CALL_WAIT))
-		return;
-	for (unsigned i = NLOG - 1u; i; i--)
-		s_log[i] = s_log[i - 1u];
-	s_log[0] = s_c;
-	if (s_nlog < NLOG)
-		s_nlog++;
-	if (say)
-		say_call("@g end", &s_c);
-	s_last_tg = s_c.tg;
-	s_last_end = s_seen = now;
-	s_oncall = false;
-}
-
-// ---- the PC ----
-static void totals(void)
-{
-	char b[320], *o;                                     // 22 words and numbers: counts that run on pass 150 characters
-
-	o = PutInt(Put(b, "@s syncs "), (int)gC4fm.syncs);
-	o = PutInt(Put(o, " nids "), (int)gC4fm.nids);
-	o = PutInt(Put(o, " bad "), (int)gC4fm.nid_bad);
-	o = PutInt(Put(o, " tsbk "), (int)gC4fm.tsbk_ok);
-	o = PutInt(Put(o, " bad "), (int)gC4fm.tsbk_bad);
-	o = PutInt(Put(o, " ldu "), (int)gC4fm.ldus);
-	o = PutInt(Put(o, " nac "), gC4fm.nac);
-	o = PutInt(Put(o, " missed "), (int)s_miss);
-	o = PutInt(Put(o, " wacn "), (int)gP25.wacn);
-	o = PutInt(Put(o, " sys "), gP25.sys);
-	o = PutInt(Put(o, " site "), gP25.site);
-	o = PutInt(Put(o, " bands "), gP25.bands);
-	o = PutInt(Put(o, " grants "), (int)gP25.grants);
-	o = PutInt(Put(o, " tg "), s_tg);
-	o = PutInt(Put(o, " src "), (int)s_src);
-	o = PutInt(Put(o, " inv "), s_inv);
-	o = PutInt(Put(o, " voice "), (int)s_nvoice);
-	o = PutInt(Put(o, " us "), s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0);
-	o = PutInt(Put(o, " max "), (int)s_vus_max);
-	PutInt(Put(o, " vlost "), (int)s_vlost);
-	MON_Line(b);
-}
-
-static bool command(const char *s0)
-{
-	char b[80], *o;
-	uint32_t v, w;
-
-	if (!s_rx)
-		return false;
-	switch (*s0) {
-	case 'f':
-		num(s0 + 1, &v);
-		if (v < 1800000u || v > 130000000u)
-			return false;
-		listen(v);
-		fq(Put(b, "@f "), v);
-		MON_Line(b);
-		return true;
-	case 'x':
-		quiet();
-		MON_Line("@x");
-		return true;
-	case 'i':
-		s_inv = !s_inv;
-		totals();
-		return true;
-	case 'l':
-		num(s0 + 1, &v);
-		if (v < 1u || v > 40u || !s_on)
-			return false;
-		decode_ms(v * 1000u);
-		totals();
-		return true;
-	case 's':
-		totals();
-		return true;
-	case 'q':
-		num(s0 + 1, &v);
-		if (v < 1800000u || v > 130000000u)
-			return false;
-		probe(v, true);
-		quiet();
-		MON_Line("@q done");
-		return true;
-	case 'n':
-		for (unsigned i = 0; i < SITES; i++)
-			for (unsigned j = 0; j < 4u; j++)
-				if (SITE[i].cc[j])
-					probe(SITE[i].cc[j], true);
-		quiet();
-		MON_Line("@n done");
-		return true;
-	case 'w':
-		num(num(s0 + 1, &v), &w);
-		if (v < 1800000u || w > 130000000u || w < v || w - v > 200000u)
-			return false;
-		sweep(v, w, 0xFFFFFFFFu, true);
-		quiet();
-		MON_Line("@w done");
-		return true;
-	case 't': {
-		uint32_t t0 = ms();
-		num(num(s0 + 1, &v), &w);
-		if (v < 1800000u || v > 130000000u || w < 1u || w > 600u)
-			return false;
-		s_cc = v;
-		follow_start();
-		while (ms() - t0 < w * 1000u) {
-			follow_turn(true);
-			SYSTEM_WatchdogClear();
-		}
-		quiet();
-		MON_Line("@t done");
-		return true;
-	}
-	case 'v':
-		if (wv_mute()) {
-			MON_Line("@v NO VOICE: NO WIRE MOD");
-			return true;
-		}
-		s_play = !s_play;
-		MON_Line(s_play ? "@v voice on" : "@v voice off");
-		return true;
-	case 'p':
-		s_stream = !s_stream;
-		MON_Line(s_stream ? "@p on" : "@p off");
-		return true;
-	case 'g':
-		for (unsigned i = 0; i < s_nh; i++) {
-			o = fq(Put(b, "@h "), s_hit[i].f);
-			o = PutInt(Put(o, " dbm "), s_hit[i].dbm);
-			o = PutInt(Put(o, " nac "), s_hit[i].nac);
-			o = PutInt(Put(o, " tsbk "), s_hit[i].tsbk);
-			PutInt(Put(o, " ldu "), s_hit[i].ldu);
-			MON_Line(b);
-		}
-		for (unsigned i = 0; i < s_nlog; i++)
-			say_call("@l", &s_log[i]);
-		MON_Line("@g done");
-		return true;
-	}
-	return false;
-}
-
-// ---- on the radio ----
-// ---- as a mode of the main screen (MODULATION: this app's name) ----
-// The system enters the app with gAppMode set (the main screen's frequency, already tuned) and leaves it at once; it then goes on
-// here in the background: the wire's samples through the decoder, the voice on the speaker. Ended (tick(false)) when another app
-// opens or the side, its mode or frequency changes; the radio's own settings back with RADIO_Apply.
-static bool     s_vmode;
-static uint32_t s_vm_ms, s_vm_flip, s_vm_syncs, s_vm_said;
-
-static void vm_who(void)                                 // who talks, on the main screen once a call (as other radios show it)
-{
-	uint32_t now = (uint32_t)s_tg << 16 ^ s_src ^ (s_enc ? 0x80000000u : 0u);
-	char b[24], *o;
-
-	if (!s_tg || now == s_vm_said)
-		return;
-	s_vm_said = now;
-	o = PutInt(Put(b, "TG "), s_tg);
-	if (s_enc)
-		Put(o, " ENCRYPTED");
-	else if (s_src)
-		PutInt(Put(o, " FROM "), (int)s_src);
-	APP_ModeSay(b, s_enc ? COLOR_WARN : COLOR_INFO);
-}
-
-static void vm_regs(void)                                // the receive filters off, 12.5 kHz, the chip's own sound down; again after the radio
-{
-	uint16_t r = BK4819_ReadRegister(0x2B);
+	const uint16_t r = BK4819_ReadRegister(0x2B), af = BK4819_ReadRegister(0x47);
 
 	if ((r & 0x0700u) != 0x0700u)
 		BK4819_WriteRegister(0x2B, (uint16_t)(r | 0x0700u));
 	if (BK4819_ReadRegister(0x43) != 0x4048u)
 		BK4819_WriteRegister(0x43, 0x4048);
+	if ((af & 0x0F00u) != 0x0100u)                       // the output stays open: the squelch would cut a digital signal
+		BK4819_WriteRegister(0x47, (uint16_t)((af & ~0x0F00u) | 0x0100u));
 	wv_set();
 }
 
-// The wire hears what the chip's audio output gives, and the squelch mutes that: a digital signal sounds like noise to it, so it closed
-// in the middle of a call, and the tail cut did on every fade. The output stays open (REG_47 bits 8-11: 1, FM); the speaker's
-// amplifier is still the squelch's and the voice's.
-static void vm_open(void)
+// On the screen the app takes the radio from the squelch, which would mute a digital signal in the middle of a call and
+// blink the green light. As the main screen's mode the radio stays the system's, and the output is opened every turn.
+static void af_open(void)
 {
-	uint16_t r = BK4819_ReadRegister(0x47);
+	const uint16_t af = BK4819_ReadRegister(0x47);
 
-	if ((r & 0x0F00u) != 0x0100u)
-		BK4819_WriteRegister(0x47, (uint16_t)((r & ~0x0F00u) | 0x0100u));
+	if ((af & 0x0F00u) != 0x0100u)
+		BK4819_WriteRegister(0x47, (uint16_t)((af & ~0x0F00u) | 0x0100u));
 }
 
-static void vm_free(void)
+static void tune(uint32_t f)
 {
-	WIRE_Stop();
+	if (!s_parked)
+		RADIO_ProbeBegin();
+	s_parked = true;
+	RADIO_ProbeListen(f);                                // tunes; then the speaker's amplifier off again
+	const uint16_t af = BK4819_ReadRegister(0x47);
+	RADIO_ProbeListen(0);
+	BK4819_WriteRegister(0x47, af);
+	regs();
+}
+
+static void park(void)
+{
+	if (!s_parked && !gAppMode)
+		tune(APP_Vfo()->freq);
+}
+
+static void unpark(void)
+{
+	if (s_parked)
+		RADIO_ProbeEnd();
+	s_parked = false;
+}
+
+static void rx_stop(void)
+{
+	if (s_wire)
+		WIRE_Stop();
+	s_wire = false;
+	unpark();
 	C4FM_Reset(0);
+	s_feed = false;
 	if (s_sound)
-		s_feed = false, FMRX_PcmStop();
+		FMRX_PcmStop();
 	s_sound = false;
 	VOICE_Reset(0);
-	s_feed = false;
 	free(s_pcm);
 	free(s_vq);
 	free(s_vroom);
@@ -765,298 +328,833 @@ static void vm_free(void)
 	s_rx = 0;
 }
 
-static void vm_end(void)
+static bool rx_start(void)
 {
-	if (!s_vmode)
-		return;
-	vm_free();
-	RADIO_Apply();
-	s_vmode = false;
+	s_rx = malloc(C4FM_ROOM);
+	s_vroom = malloc(VOICE_ROOM);
+	s_vq = malloc(VQ * 18u);
+	s_pcm = malloc(PCMN * 2u);
+	s_feed = false;
+	s_vin = s_vout = s_pin = s_pout = 0;
+	s_sound = false;
+	s_src = s_dst = 0;
+	s_enc = false;
+	if (!s_rx || !s_vroom || !s_vq || !s_pcm) {
+		rx_stop();
+		return false;
+	}
+	C4FM_Reset(s_rx);
+	VOICE_Reset(s_vroom);
+	regs();
+	s_wire = wv_start(tap);
+	if (!s_wire) {
+		rx_stop();
+	} else {
+		s_known = true;
+		park();
+	}
+	return s_wire;
 }
 
-static void vm_tick(bool run)
+// every turn: decode, play, and turn the levels over when no frame is found
+static void rx_turn(void)
 {
-	uint32_t now;
+	static uint32_t reg_ms, flip_ms, syncs;
+	const uint32_t now = ms();
 
-	if (!run) {
-		vm_end();
+	if (!s_wire)
 		return;
-	}
-	vm_open();
+	af_open();
 	C4FM_Poll();
 	sound();
-	vm_who();
-	now = ms();
-	if (now - s_vm_ms >= 250u) {
-		s_vm_ms = now;
-		vm_regs();
-		sound_end();
-	}
-	if (now - s_vm_flip >= 2000u) {                      // no frame sync in 2 s: the levels the other way up
-		s_vm_flip = now;
-		if (gC4fm.syncs == s_vm_syncs && s_vout == s_vin) {
-			s_inv = !s_inv;
-			s_tg = 0;                                    // the call is over: the next one is said again
-			s_src = 0;
-			s_enc = false;
-			s_vm_said = 0;
+	if (now - reg_ms >= 250u) {
+		reg_ms = now;
+		regs();
+		if (s_sound && s_vout == s_vin && s_pout == s_pin && now - s_got_ms > 500u && FMRX_PcmQueued() == 0u) {
+			s_feed = false;
+			FMRX_PcmStop();
+			s_sound = false;
 		}
-		s_vm_syncs = gC4fm.syncs;
+	}
+	if (now - flip_ms >= 2000u) {
+		flip_ms = now;
+		if (gC4fm.syncs == syncs && s_vout == s_vin && !s_rx_on) {
+			s_inv = !s_inv;
+			s_enc = false;
+		}
+		syncs = gC4fm.syncs;
 	}
 }
 
-static void vm_start(void)
+#include "trunk.h"
+
+// ---- words ----
+static const char *group_name(uint32_t id)
 {
-	s_rx = malloc(C4FM_ROOM);
-	s_vroom = malloc(VOICE_ROOM);
-	s_vq = malloc(VQ * 18u);
-	s_pcm = malloc(PCMN * 2u);
-	s_feed = false;
-	s_vin = s_vout = s_pin = s_pout = 0;
-	s_sound = false;
-	s_play = true;
-	if (!s_rx || !s_vroom || !s_vq || !s_pcm) {
-		vm_free();
-		return;
-	}
-	C4FM_Reset(s_rx);
-	VOICE_Reset(s_vroom);
-	vm_regs();
-	vm_open();
-	if (!wv_start(tap)) {
-		vm_free();
-		RADIO_Apply();
-		return;
-	}
-	s_vm_ms = s_vm_flip = ms();
-	s_vm_syncs = 0;
-	s_vmode = true;
+	for (unsigned i = 0; i < NTG; i++)
+		if (s_k.g[i].id == id && id && s_k.g[i].name[0])
+			return s_k.g[i].name;
+	return id == 0xFFFFu ? "ALL CALL" : 0;
 }
 
-static void enter(void)
+static char *who(char *o, uint32_t dst, bool priv)       // what a call is to
 {
-	if (!gAppMode)
-		wc_open("P25", true);
-	wv_load("P25");
-	if (gAppMode) {                                       // as the main screen's mode
-		vm_start();
-		return;
-	}
-	APP_HoldSaves(true);
-	APP_OwnSide();
-	s_rx = malloc(C4FM_ROOM);
-	C4FM_Reset(s_rx);
-	s_vroom = malloc(VOICE_ROOM);
-	s_vq = malloc(VQ * 18u);
-	s_pcm = malloc(PCMN * 2u);
-	VOICE_Reset(s_vroom);
-	s_feed = false;
-	s_vin = s_vout = s_pin = s_pout = 0;
-	s_nvoice = s_vus_max = s_vus_sum = s_vlost = 0;
-	s_sound = false;
-	P25_Reset();
-	s_on = false;
-	s_mode = 0;
-	gMonApp = command;
+	const char *n = priv ? "PRIVATE" : group_name(dst);
+
+	return n ? Put(o, n) : PutInt(Put(o, "TG "), (int)dst);
 }
 
-static void leave(void)
+static char *fq(char *o, uint32_t f)                     // 46258750 -> "462.58750"
 {
-	if (s_vmode) {
-		if (!APP_Background(vm_tick))
-			vm_end();
+	uint32_t r = f % 100000u;
+
+	o = PutInt(o, (int)(f / 100000u));
+	*o++ = '.';
+	for (uint32_t d = 10000u; d; d /= 10u)
+		*o++ = (char)('0' + r / d % 10u);
+	*o = 0;
+	return o;
+}
+
+static char *hex3(char *o, uint16_t v)
+{
+	for (int s = 8; s >= 0; s -= 4)
+		*o++ = "0123456789ABCDEF"[v >> s & 15u];
+	*o = 0;
+	return o;
+}
+
+static char *zone(char *o)                               // the selected side's zone, as the main screen has it
+{
+	const ZoneFeature_t *z = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, ZONE_FEATURE_REV);
+	const unsigned n = z ? z->get(APP_Side() == 'B') : 0u;
+	char name[13];
+
+	o[0] = 0;
+	if (!n)
+		return o;
+	EXTFLASH_Read(0xC200u + (n - 1u) * 16u, (uint8_t *)name, 12);
+	name[12] = 0;
+	return Put(o, name);
+}
+
+static void zone_next(void)
+{
+	const ZoneFeature_t *z = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, ZONE_FEATURE_REV);
+
+	if (!z)
+		return;
+	const unsigned at = z->get(APP_Side() == 'B');
+	for (unsigned i = 1; i <= 25u; i++)
+		if (z->set((at + i) % 25u))
+			return;
+}
+
+// ---- drawing: flat rows and a bar ----
+static void row(int y, const char *s, uint16_t fg, uint16_t bg, unsigned scale)   // centered, the whole width
+{
+	unsigned n = 0;
+
+	while (s[n])
+		n++;
+	if (n > 128u / (6u * scale))
+		n = 128u / (6u * scale);
+	const unsigned w = n * 6u * scale, x = (128u - w) / 2u, h = 8u * scale;
+
+	if (x)
+		ST7735S_FillRect(0, (uint8_t)y, (uint8_t)x, (uint8_t)h, bg);
+	UI_PrintString(s, (uint8_t)x, (uint8_t)y, fg, bg, (uint8_t)scale);
+	if (x + w < 128u)
+		ST7735S_FillRect((uint8_t)(x + w), (uint8_t)y, (uint8_t)(128u - x - w), (uint8_t)h, bg);
+}
+
+static void pair(int y, const char *l, const char *r, uint16_t fg, uint16_t bg, uint16_t rfg)
+{
+	unsigned n = 0;
+
+	while (r[n])
+		n++;
+	ST7735S_FillRect(0, (uint8_t)(y - 2), 128, 12, bg);
+	UI_PrintString(l, 3, (uint8_t)y, fg, bg, 1);
+	UI_PrintString(r, (uint8_t)(125u - n * 6u), (uint8_t)y, rfg, bg, 1);
+}
+
+static uint8_t s_batt;                                   // percent, as last drawn
+
+static void battery(uint16_t fg, uint16_t bg)
+{
+	s_batt = BATTERY_Percent();
+	const uint16_t c = s_batt <= 15u ? COLOR_TX : fg;
+	const unsigned full = (s_batt * 14u + 50u) / 100u;
+
+	ST7735S_FillRect(108, 2, 17, 8, c);
+	ST7735S_FillRect(109, 3, 15, 6, bg);
+	ST7735S_FillRect(125, 4, 2, 4, c);
+	if (full)
+		ST7735S_FillRect(110, 4, (uint8_t)(full > 13u ? 13u : full), 4, c);
+}
+
+// which input is decoding: a wire, or an arrow turning back on itself (the radio chip's own loop to the processor)
+static void bar(const char *l, const char *r, uint16_t fg, uint16_t bg, uint16_t rfg)
+{
+	static const uint16_t ICON[2][8] = {
+		{ 0x140, 0x140, 0x3E0, 0x3E0, 0x1C0, 0x080, 0x083, 0x0FE },
+		{ 0x0F8, 0x104, 0x20E, 0x204, 0x200, 0x208, 0x110, 0x0E0 },
+	};
+	unsigned n = 0;
+
+	while (r[n])
+		n++;
+	pair(2, l, "", fg, bg, rfg);
+	if (n)
+		UI_PrintString(r, (uint8_t)(89u - n * 6u), 2, rfg, bg, 1);
+	for (unsigned y = 0; y < 8u; y++)
+		for (unsigned x = 0; x < 11u; x++)
+			if (s_known && ICON[s_wv_internal][y] >> (10u - x) & 1u)
+				ST7735S_FillRect((uint8_t)(93u + x), (uint8_t)(2u + y), 1, 1, fg);
+	battery(fg, bg);
+}
+
+static void keys_line(const char *l, const char *r)
+{
+	ST7735S_FillRect(0, 114, 128, 1, COLOR_BAR);
+	pair(118, l, r, COLOR_DIM, COLOR_BG, COLOR_DIM);
+}
+
+static void draw_home(void)
+{
+	char a[40], b[24];
+	const bool rx = s_rx_on, warn = (s_flags & 6u) != 0;
+	const uint16_t head = rx ? (warn ? COLOR_WARN : COLOR_RX) : COLOR_BAR;
+
+	Put(a, rx ? (s_flags & 4u ? "EMERGENCY" : s_enc ? "ENCRYPTED" : s_private ? "PRIVATE CALL" : "RECEIVING") : "P25");
+	zone(b);
+	b[10] = 0;                                           // room for the icons
+	ST7735S_FillRect(0, 0, 128, 2, head);
+	bar(a, rx ? "" : b, rx ? COLOR_BG : COLOR_ACCENT, head, COLOR_DIM);
+	ST7735S_FillRect(0, 12, 128, 5, COLOR_BG);
+	if (rx) {
+		who(a, s_dst, s_private);
+		row(17, a, COLOR_TEXT, COLOR_BG, 1);
+		ST7735S_FillRect(0, 25, 128, 16, COLOR_BG);
+		PutInt(a, (int)s_src);
+		row(41, a, warn ? COLOR_WARN : COLOR_RX, COLOR_BG, 2);
+		ST7735S_FillRect(0, 57, 128, 5, COLOR_BG);
+		row(62, "FROM UNIT", COLOR_DIM, COLOR_BG, 1);
+	} else {
+		const char *name = APP_ChannelName();
+
+		fq(a, APP_Vfo()->freq);
+		a[9] = 0;                                        // 462.58750 fills the width at double size
+		row(17, a, COLOR_TEXT, COLOR_BG, 2);
+		ST7735S_FillRect(0, 33, 128, 8, COLOR_BG);
+		if (APP_ChannelMode() && name[0])
+			row(41, name, COLOR_ACCENT, COLOR_BG, 1);
+		else
+			row(41, APP_ChannelMode() ? "CHANNEL" : "VFO", COLOR_DIM, COLOR_BG, 1);
+		ST7735S_FillRect(0, 49, 128, 8, COLOR_BG);
+		if (s_k.call == CALL_PRIVATE)
+			PutInt(Put(a, "CALL UNIT "), (int)s_k.unit);
+		else
+			who(a, s_k.call == CALL_ALL ? 0xFFFFu : s_k.tg, false);
+		row(57, a, COLOR_TEXT, COLOR_BG, 1);
+		ST7735S_FillRect(0, 65, 128, 5, COLOR_BG);
+	}
+	ST7735S_FillRect(0, 70, 128, 8, COLOR_BG);
+	hex3(Put(a, "NAC "), rx ? gC4fm.nac : s_k.nac);
+	PutInt(Put(b, "ID "), (int)s_k.id);
+	pair(80, a, b, COLOR_DIM, COLOR_BG, COLOR_DIM);
+	ST7735S_FillRect(0, 88, 128, 26, COLOR_BG);
+	if (s_note) {
+		row(90, s_note, COLOR_WARN, COLOR_BG, 1);
+	} else if (s_wv_busy) {
+		row(90, "RX AUDIO BUSY", COLOR_WARN, COLOR_BG, 1);
+	} else if (rx && !s_wv_internal) {
+		row(90, "WIRE MOD FOUND", COLOR_DIM, COLOR_BG, 1);
+	} else if (rx && (AUDIO_On() || wv_speaker())) {
+		row(90, AUDIO_On() ? "VOICE TO THE PHONE" : "VOICE TO BLUETOOTH", COLOR_DIM, COLOR_BG, 1);
+	} else if (rx) {
+		row(88, "NO WIRE MOD", COLOR_WARN, COLOR_BG, 1);
+		row(97, "DO THE WIRE MOD", COLOR_TEXT, COLOR_BG, 1);
+		row(105, "TO HEAR THE VOICE", COLOR_TEXT, COLOR_BG, 1);
+	}
+	keys_line("MENU", "PTT TALK");
+}
+
+// ---- the settings rows ----
+static const char *const SET[] = { "TALKGROUP", "MY ID", "NAC (HEX)", "CALL TYPE", "CALL UNIT", "SQUELCH", "POWER" };
+#define NSET (sizeof SET / sizeof SET[0])
+
+static void set_value(unsigned i, char *o)
+{
+	switch (i) {
+	case 0: PutInt(o, s_k.tg); break;
+	case 1: PutInt(o, (int)s_k.id); break;
+	case 2: hex3(o, s_k.nac); break;
+	case 3: Put(o, s_k.call == CALL_GROUP ? "GROUP" : s_k.call == CALL_PRIVATE ? "PRIVATE" : "ALL"); break;
+	case 4: PutInt(o, (int)s_k.unit); break;
+	case 5: Put(o, s_k.sq == SQ_NAC ? "NAC" : s_k.sq == SQ_ANY ? "ANY" : "TALKGROUP"); break;
+	default: Put(o, s_k.low ? "LOW" : "HIGH"); break;
+	}
+}
+
+static void list_row(unsigned i, const char *l, const char *r)
+{
+	const bool on = i == s_row;
+
+	pair(18 + (int)i * 13, l, r, on ? COLOR_BG : COLOR_TEXT, on ? COLOR_ACCENT : COLOR_BG, on ? COLOR_BG : COLOR_DIM);
+}
+
+static void draw_list(void)
+{
+	char a[24], b[16];
+
+	if (s_view == V_SET) {
+		bar("SETTINGS", "", COLOR_DIM, COLOR_BAR, COLOR_DIM);
+		for (unsigned i = 0; i < NSET; i++) {
+			set_value(i, b);
+			if (s_edit && i == s_row) {
+				if (i == 2u)
+					hex3(b, (uint16_t)s_num);
+				else
+					PutInt(b, (int)s_num);
+			}
+			list_row(i, SET[i], b);
+		}
+		keys_line(s_edit ? "MENU OK" : "MENU EDIT", "EXIT");
+	} else if (s_view == V_GROUPS) {
+		bar("TALKGROUPS", "", COLOR_DIM, COLOR_BAR, COLOR_DIM);
+		for (unsigned i = 0; i < NTG; i++) {
+			const Group_t *g = &s_k.g[i];
+
+			if (s_edit == 2u && i == s_row)
+				TEXT_Line(&s_te, a, 12);
+			else
+				Put(a, g->name[0] ? g->name : g->id ? "NO NAME" : "-");
+			PutInt(b, s_edit == 1u && i == s_row ? (int)s_num : g->id);
+			list_row(i, a, b);
+		}
+		if (s_edit == 2u)
+			keys_line("MENU OK", TEXT_ModeName(&s_te));
+		else
+			keys_line(s_edit ? "MENU OK" : "MENU USE", "1 ID 2 NAME");
+	} else {
+		bar("RECENT CALLS", "", COLOR_DIM, COLOR_BAR, COLOR_DIM);
+		for (unsigned i = 0; i < NLOG; i++) {
+			const Log_t *c = &s_log[i];
+
+			if (i < s_nlog) {
+				char *o = PutInt(a, (int)c->src);
+				o = Put(o, " ");
+				if (c->flags & 2u)
+					Put(o, "ENC");
+				else if (c->flags & 4u)
+					Put(o, "EMERG");
+				else if (!(c->flags & 1u))
+					PutInt(o, (int)c->dst);
+				const uint32_t s = (ms() - c->at) / 1000u;
+				Put(PutInt(b, (int)(s < 60u ? s : s / 60u)), s < 60u ? "S" : "M");
+			} else {
+				Put(a, i ? "" : "NONE YET");
+				b[0] = 0;
+			}
+			list_row(i, a, b);
+		}
+		keys_line("MENU REPLY", "1 SAVE");
+	}
+}
+
+static void draw_trunk(void)
+{
+	char a[24], b[12];
+	const bool on = s_tr == T_FOLLOW && s_oncall;
+
+	bar(s_tr == T_FIND ? "SCAN" : s_tr == T_SWEEP ? "SWEEP" : on ? "ON A CALL" : "FOLLOW", "", COLOR_BG,
+	    on ? COLOR_RX : COLOR_ACCENT, COLOR_BG);
+	fq(a, s_f);
+	a[9] = 0;
+	ST7735S_FillRect(0, 12, 128, 5, COLOR_BG);
+	row(17, a, COLOR_TEXT, COLOR_BG, 2);
+	ST7735S_FillRect(0, 33, 128, 81, COLOR_BG);
+	if (s_tr == T_FOLLOW) {
+		if (s_oncall) {
+			who(a, s_call_tg, false);
+			row(37, a, COLOR_TEXT, COLOR_BG, 1);
+			if (s_rx_on) {
+				PutInt(a, (int)s_src);
+				row(50, a, COLOR_RX, COLOR_BG, 2);
+			}
+		} else {
+			row(37, "CONTROL CHANNEL", COLOR_DIM, COLOR_BG, 1);
+		}
+		PutInt(Put(PutInt(Put(a, "SITE "), gP25.site), "  CALLS "), (int)gP25.grants);
+		row(74, a, COLOR_DIM, COLOR_BG, 1);
+		if (s_group)
+			PutInt(Put(a, "HOLDING "), s_group);
+		row(86, s_group ? a : "5 HOLD  6 SKIP", s_group ? COLOR_WARN : COLOR_DIM, COLOR_BG, 1);
+		row(100, s_wv_internal && !AUDIO_On() && !wv_speaker() ? "VOICE NEEDS WIRE MOD" : "", COLOR_WARN, COLOR_BG, 1);
+	} else {
+		row(37, s_try ? "LISTENING" : "P25 FOUND:", COLOR_DIM, COLOR_BG, 1);
+		for (unsigned i = 0; i < s_nhit; i++) {
+			hex3(b, s_hit[i].nac);
+			fq(a, s_hit[i].f);
+			a[9] = 0;
+			pair(52 + (int)i * 13, a, b, COLOR_TEXT, COLOR_BG, COLOR_DIM);
+		}
+		if (!s_nhit)
+			row(52, "NONE YET", COLOR_DIM, COLOR_BG, 1);
+		row(104, "9 FOLLOW", COLOR_DIM, COLOR_BG, 1);
+	}
+	keys_line("5 SCAN 6 SWEEP", "EXIT");
+}
+
+static void draw_all(void)
+{
+	if (s_drawn != s_view)                           // each row paints its own ground: clear only for another view
+		ST7735S_FillRect(0, 0, 128, 128, COLOR_BG);
+	s_drawn = s_view;
+	if (s_view == V_HOME && s_tr)
+		draw_trunk();
+	else if (s_view == V_HOME)
+		draw_home();
+	else
+		draw_list();
+	s_dirty = false;
+}
+
+static void led(bool red, bool green)
+{
+	if (s_led)
+		s_led->led(red, green);
+}
+
+static void note(const char *s)
+{
+	s_note = s;
+	s_note_ms = ms();
+	s_dirty = true;
+}
+
+// ---- the calls heard ----
+static void log_call(void)
+{
+	if (s_nlog && s_log[0].src == s_src && s_log[0].dst == s_dst && ms() - s_log[0].at < 5000u) {
+		s_log[0].at = ms();
+		s_log[0].flags |= s_flags;
 		return;
 	}
-	wv_save();
-	gMonApp = 0;
-	quiet();
-	C4FM_Reset(0);
-	if (s_sound)
-		s_feed = false, FMRX_PcmStop();
-	s_sound = false;
-	VOICE_Reset(0);
-	s_feed = false;
-	free(s_pcm);
-	free(s_vq);
-	free(s_vroom);
-	s_pcm = 0;
-	s_vq = 0;
-	s_vroom = 0;
-	free(s_rx);
-	s_rx = 0;
-	APP_HoldSaves(false);
+	for (unsigned i = NLOG - 1u; i; i--)
+		s_log[i] = s_log[i - 1u];
+	s_log[0].src = s_src;
+	s_log[0].dst = s_dst;
+	s_log[0].at = ms();
+	s_log[0].flags = s_flags;
+	if (s_nlog < NLOG)
+		s_nlog++;
+}
+
+// ---- transmit ----
+static bool ptt_down(void) { return !GPIO_CheckBit(PIN_PTT) || !GPIO_CheckBit(PIN_PTT2); }
+
+static void tx_screen(void)
+{
+	char a[24], b[12];
+
+	ST7735S_FillRect(0, 0, 128, 128, COLOR_BG);
+	ST7735S_FillRect(0, 0, 128, 2, COLOR_TX);
+	bar("TRANSMIT", "", COLOR_BG, COLOR_TX, COLOR_BG);
+	if (s_k.call == CALL_PRIVATE)
+		PutInt(Put(a, "UNIT "), (int)s_k.unit);
+	else
+		who(a, s_k.call == CALL_ALL ? 0xFFFFu : s_k.tg, false);
+	row(35, a, COLOR_TEXT, COLOR_BG, 1);
+	row(64, "TALK ON RED", COLOR_DIM, COLOR_BG, 1);
+	fq(a, APP_Vfo()->freq);
+	Put(b, s_k.low ? "LOW" : "HIGH");
+	keys_line(a, b);
+}
+
+// called by the sender once the microphone is being taken: talk now
+void TX_Show(void) { led(true, false); }
+
+static void hush(const int16_t *x, uint32_t n) { (void)x; (void)n; }
+
+static void talk(void)
+{
+	TxCall_t c;
+	const char *said;
+
+	c.nac = s_k.nac;
+	c.src = s_k.id;
+	c.dst = s_k.call == CALL_PRIVATE ? s_k.unit : s_k.call == CALL_ALL ? 0xFFFFu : s_k.tg;
+	c.priv = s_k.call == CALL_PRIVATE;
+	c.emerg = false;
+	c.low = s_k.low != 0;
+	rx_stop();
+	tx_screen();
+	led(false, false);
+	// Encoding the voice is more than 48 MHz can do, the clock with Bluetooth off. The system gives an app the fast
+	// clock only while the wire's sampler is open, so it is opened for the send; the sender takes its timer over.
+	const bool fast = WIRE_Start(hush);
+	said = TX_Send(&c);
+	if (fast)
+		WIRE_Stop();
+	led(false, false);
+	s_waiting = false;
+	s_tr = T_OFF;
+	s_oncall = s_following = false;
+	rx_start();
+	s_rx_on = false;
+	s_view = V_HOME;
+	s_edit = 0;
+	TEXT_End();
+	note(said);
+	s_drawn = 0xFF;
+	draw_all();
+}
+
+// ---- keys ----
+static int digit(KEY_Code_t k)
+{
+	static const uint8_t D[10] = { KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9 };
+
+	for (int i = 0; i < 10; i++)
+		if (k == D[i])
+			return i;
+	return -1;
+}
+
+static void number_done(void)
+{
+	if (s_view == V_GROUPS) {
+		s_k.g[s_row].id = (uint16_t)(s_num > 65535u ? 65535u : s_num);
+	} else if (s_row == 0u) {
+		s_k.tg = (uint16_t)(s_num > 65535u ? 65535u : s_num);
+	} else if (s_row == 1u) {
+		s_k.id = s_num;
+	} else if (s_row == 2u) {
+		s_k.nac = (uint16_t)(s_num & 0xFFFu);
+	} else {
+		s_k.unit = s_num;
+	}
+}
+
+static void save(void)
+{
+	const StorageFeature_t *st = wv_store();
+	const uint8_t *a = (const uint8_t *)&s_k, *b = (const uint8_t *)&s_saved;
+
+	for (unsigned i = 0; i < sizeof s_k; i++)
+		if (a[i] != b[i]) {
+			if (st && st->save(KEPT_KEY, &s_k, sizeof s_k) == sizeof s_k)
+				memcpy(&s_saved, &s_k, sizeof s_k);
+			return;
+		}
+}
+
+static void list_key(KEY_Code_t k)
+{
+	const unsigned n = s_view == V_SET ? NSET : NTG;
+	const int d = digit(k);
+
+	if (s_edit == 2u) {
+		const TextResult_t r = TEXT_Key(&s_te, k, ms());
+
+		if (r == TEXT_DONE)
+			memcpy(s_k.g[s_row].name, s_name, sizeof s_name);
+		if (r != TEXT_EDITING)
+			s_edit = 0;
+		return;
+	}
+	if (s_edit == 1u) {
+		const bool hex = s_view == V_SET && s_row == 2u;
+
+		if (d >= 0)
+			s_num = (hex ? s_num * 16u + (uint32_t)d : s_num * 10u + (uint32_t)d) % (hex ? 0x1000u : 10000000u);
+		else if (hex && (k == KEY_UP || k == KEY_DOWN))          // A to F: up and down turn the last digit
+			s_num = (s_num & ~15u) | ((s_num + (k == KEY_UP ? 1u : 15u)) & 15u);
+		else if (k == KEY_ACT_MENU)
+			number_done(), s_edit = 0;
+		else if (k == KEY_ACT_EXIT)
+			s_edit = 0;
+		return;
+	}
+	if (k == KEY_ACT_EXIT) {
+		s_view = V_HOME;
+	} else if (k == KEY_UP) {
+		s_row = (uint8_t)((s_row + n - 1u) % n);
+	} else if (k == KEY_DOWN) {
+		s_row = (uint8_t)((s_row + 1u) % n);
+	} else if (s_view == V_SET && k == KEY_ACT_MENU) {
+		if (s_row == 3u)
+			s_k.call = (uint8_t)((s_k.call + 1u) % 3u);
+		else if (s_row == 5u)
+			s_k.sq = (uint8_t)((s_k.sq + 1u) % 3u);
+		else if (s_row == 6u)
+			s_k.low = !s_k.low;
+		else
+			s_num = 0, s_edit = 1;
+	} else if (s_view == V_GROUPS) {
+		if (k == KEY_ACT_MENU && s_k.g[s_row].id) {
+			s_k.tg = s_k.g[s_row].id;
+			s_k.call = CALL_GROUP;
+			s_view = V_HOME;
+		} else if (k == KEY_1) {
+			s_num = 0, s_edit = 1;
+		} else if (k == KEY_2) {
+			memcpy(s_name, s_k.g[s_row].name, sizeof s_name);
+			TEXT_Start(&s_te, s_name, 11, TEXT_NAME);
+			s_edit = 2;
+		}
+	} else if (s_view == V_CALLS && k == KEY_ACT_MENU && s_row < s_nlog) {
+		const Log_t *c = &s_log[s_row];
+
+		if (c->flags & 1u)
+			s_k.unit = c->src, s_k.call = CALL_PRIVATE;
+		else
+			s_k.tg = (uint16_t)c->dst, s_k.call = c->dst == 0xFFFFu ? CALL_ALL : CALL_GROUP;
+		s_view = V_HOME;
+	} else if (s_view == V_CALLS && k == KEY_1 && s_row < s_nlog) {
+		const Log_t *c = &s_log[s_row];                  // 1: its talkgroup into the list, or to where it is
+		const uint16_t tg = (uint16_t)c->dst;
+		unsigned at = 0;
+
+		if ((c->flags & 1u) || !tg || tg == 0xFFFFu)
+			return;
+		while (at < NTG && s_k.g[at].id && s_k.g[at].id != tg)   // where it is, or the first empty place
+			at++;
+		if (at < NTG)
+			s_k.g[at].id = tg;
+		s_view = V_GROUPS, s_row = (uint8_t)(at % NTG);   // a full list: shown, nothing changed
+	}
 }
 
 static AppsResult_t key(KEY_Code_t k)
 {
-	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on && !s_wv_internal);
-	if (wv_key(k, s_on))
-		return APPS_STAY;
-	if (k == KEY_ACT_EXIT) {
-		if (!s_mode)
-			return APPS_EXIT;
-		s_mode = 0;
-		quiet();
+	s_dirty = true;
+	s_note = 0;
+	if (s_view != V_HOME) {
+		list_key(k);
 		return APPS_STAY;
 	}
-	if (!s_rx)
+	if (s_wire && trunk_key(k)) {
+		s_drawn = 0xFF;
 		return APPS_STAY;
-	if ((k == KEY_UP || k == KEY_DOWN) && (s_mode == 0u || s_mode == 4u)) {   // tune: the next channel or step; listening goes on there
+	}
+	if (s_tr && (k == KEY_UP || k == KEY_DOWN || k == KEY_3 || k == KEY_4))
+		trunk_stop();                                    // tuning by hand ends it
+	if (k == KEY_ACT_EXIT)
+		return APPS_EXIT;
+	if (wv_key(k, s_wire)) {
+		s_k.vol = s_wv;
+		note(s_wv_internal ? "NO WIRE LEVEL HERE" : "WIRE LEVEL SET");
+	} else if (k == KEY_UP || k == KEY_DOWN) {
+		unpark();
 		APP_Step(k == KEY_UP ? 1 : -1);
-		P25_Reset();
-		return APPS_STAY;
-	}
-	if (k == KEY_ACT_MENU) {
-		s_mode = s_mode == 4u ? 0u : 4u;
-		if (!s_mode)
-			quiet();
-		P25_Reset();
+		park();
+		s_src = 0;
+	} else if (k == KEY_ACT_MENU) {
+		s_view = V_SET, s_row = 0;
 	} else if (k == KEY_1) {
-		s_mode = 1;
-		s_at = 0;
+		s_view = V_GROUPS, s_row = 0;
 	} else if (k == KEY_2) {
-		s_mode = 2;
-		s_lo = gVfo.freq;
-		s_at = s_lo;
+		s_view = V_CALLS, s_row = 0;
 	} else if (k == KEY_3) {
-		unsigned b = 0;
-		for (unsigned i = 1; i < s_nh; i++)
-			if (s_hit[i].dbm > s_hit[b].dbm && s_hit[i].tsbk)
-				b = i;
-		s_cc = s_nh ? s_hit[b].f : gVfo.freq;
-		P25_Reset();
-		follow_start();
-		s_mode = 3;
-	} else if (k == KEY_5 && s_mode == 3u) {             // hold the call's talkgroup, or the last one's; again: every one
-		s_group = s_group ? 0 : s_oncall ? s_c.tg : s_last_tg;
-	} else if (k == KEY_6 && s_mode == 3u) {             // not this one any more
-		uint16_t tg = s_oncall ? s_c.tg : s_last_tg;
-		skip(tg, 0);
-		if (s_group == tg)
-			s_group = 0;
-		s_leave = s_oncall;
-	} else if (k == KEY_STAR) {
-		s_inv = !s_inv;
+		unpark();
+		zone_next();
+		park();
+	} else if (k == KEY_4) {
+		unpark();
+		APP_SetChannelMode(!APP_ChannelMode());
+		park();
 	}
 	return APPS_STAY;
-}
-
-static void step(void)                                   // one piece of the work, between two pictures
-{
-	switch (s_mode) {
-	case 1: {
-		uint32_t n = 0, f = 0;                           // the sites' control channels, or else what was found
-		for (unsigned i = 0; i < SITES && !f; i++)
-			for (unsigned j = 0; j < 4u && !f; j++)
-				if (SITE[i].cc[j] && n++ == s_at % 24u)
-					f = SITE[i].cc[j];
-		if (!n) {
-			if (!s_nh) {
-				s_mode = 2;                              // nothing to scan: sweep first
-				s_lo = s_at = gVfo.freq;
-				return;
-			}
-			f = s_hit[s_at % s_nh].f;
-		} else if (!f) {
-			s_at = 0;
-			return;
-		}
-		probe(f, false);
-		s_at++;
-		return;
-	}
-	case 2:
-		if (s_at < s_lo || s_at > s_lo + 500000u)
-			s_at = s_lo;
-		s_at = sweep(s_at, s_lo + 500000u, 24u, false);
-		if (s_at > s_lo + 500000u)
-			s_at = s_lo;
-		return;
-	}
 }
 
 static AppsResult_t tick(bool full)
 {
-	char b[40], *o = b;
+	const uint32_t now = ms();
 
-	if (wc_tick(!s_on && !s_wv_internal))
-		full = true;
-	if (full) {
-		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
-		s_row = 0;
-	}
-	if (s_mode == 4u && s_rx)
-		cont_run();
-	else if (s_mode == 3u && s_rx)
-		follow_turn(false);
-	if (s_row >= 10u) {
-		if ((s_mode == 1u || s_mode == 2u) && s_rx) {
-			step();
-			s_row = 0;
+	if (s_in) {
+		InputEdge_t e[8];
+		bool go = false;
+
+		for (uint8_t i = 0, n = s_in->edges(e, 8); i < n; i++)
+			go |= e[i].down && (e[i].contact == INPUT_PTT_A || e[i].contact == INPUT_PTT_B);
+		if (s_first) {                                   // opened by PTT: held on, it talks; let go soon, it only opens
+			go = false;
+			if (!ptt_down())
+				s_first = false;
+			else if (gAppsUptimeMs - s_open_ms >= 400u)
+				go = true, s_first = false;
+		}
+		if (go && ptt_down()) {
+			talk();
+			(void)s_in->edges(e, 8);
 			return APPS_STAY;
 		}
-		if (gAppsUptimeMs < s_next)
-			return APPS_STAY;
-		s_next = gAppsUptimeMs + 500u;
-		s_row = 0;
-		if (s_mode >= 3u)
-			s_dbm = dbm();
 	}
-	b[0] = 0;
-	switch (s_row) {
-	case 0:
-		if (s_mode == 3u) {
-			o = s_group ? PutInt(Put(b, "HOLD "), s_group) : Put(b, "FOLLOWING");
-			if (s_nenc)
-				PutInt(Put(o, " ENC "), (int)s_nenc);
-			break;
-		}
-		Put(b, !s_rx ? "NO ROOM" : s_mode == 1u ? "SCAN" : s_mode == 2u ? "SWEEP 5 MHZ" :
-		       s_mode == 4u ? "LISTENING" : "MENU 1 2 3: SEE HELP");
-		break;
-	case 1:
-		if (s_mode)
-			Put(PutInt(Put(fq(b, s_now), " "), s_dbm), " DBM");
-		break;
-	case 2:
-		if (s_mode == 3u || s_mode == 4u) {
-			o = PutInt(Put(b, "NAC "), gC4fm.nac);
-			PutInt(Put(o, " SITE "), gP25.site);
-		} else {
-			PutInt(Put(b, "P25 FOUND ON "), s_nh);
-		}
-		break;
-	case 3:
-		if (s_mode == 3u || s_mode == 4u)
-			PutInt(Put(PutInt(Put(b, "MSGS "), (int)gP25.msgs), " CALLS "), (int)gP25.grants);
-		break;
-	case 9:
-		wv_line(s_wv_internal ? b : Put(b, s_mode == 3u ? "5HOLD 6SKIP  " : s_inv ? "*FLIPPED  " : "*NORMAL  "));
-		break;
-	default:
-		if (s_mode == 3u || s_mode == 4u) {
-			unsigned i = s_row - 4u;
-			if (s_mode == 4u && i == 0u && s_tg) {
-				const char *n = group(s_tg);
-				o = n ? Put(b, n) : PutInt(Put(b, "TG "), s_tg);
-				Put(o, s_enc ? " ENC" : "");
-			} else if (s_mode == 3u && i < s_nlog) {
-				const Call_t *c = &s_log[i];
-				const char *n = group(c->tg);
-				o = n ? Put(b, n) : PutInt(b, c->tg);
-				o = PutInt(Put(o, " "), c->secs);
-				Put(o, c->enc ? "S ENC" : "S");
-			}
-		} else if (s_row - 4u < s_nh) {
-			const Hit_t *h = &s_hit[s_row - 4u];
-			PutInt(Put(PutInt(Put(fq(b, h->f), " "), h->dbm), " N"), h->nac);
-		}
+	if (s_waiting && !s_first && !ptt_down() && gAppsUptimeMs - s_open_ms >= 1500u) {
+		s_waiting = false;
+		if (!rx_start() && !s_wv_busy)
+			note("NO ROOM TO LISTEN");
+		s_dirty = true;
 	}
-	Print(s_row, b, s_row < 4u ? COLOR_TEXT : COLOR_DIM);
-	s_row++;
+	rx_turn();
+	if (s_wire && s_tr)
+		trunk_turn();
+
+	// a call comes and goes
+	static uint32_t nids;
+
+	if (gC4fm.nids != nids) {
+		nids = gC4fm.nids;
+		if (s_rx_on && for_me())
+			s_heard_ms = gC4fm.duid == P25_TDU || gC4fm.duid == P25_TDULC ? now - (HOLD_MS - 500u) : now;
+	}
+	const bool on = s_src && s_wire && now - s_heard_ms < HOLD_MS;
+	static uint32_t shown;
+
+	if (on) {
+		const uint32_t mark = s_src ^ s_dst << 24 ^ (uint32_t)s_flags << 16;
+
+		if (!s_rx_on || mark != shown) {
+			shown = mark;
+			s_rx_on = true;
+			led(false, true);
+			log_call();
+			s_dirty = true;
+		}
+	} else if (s_rx_on) {
+		log_call();
+		s_rx_on = false;
+		led(false, false);
+		s_src = 0;
+		s_enc = false;
+		s_dirty = true;
+	}
+	static uint32_t batt_ms;
+
+	if (now - batt_ms >= 10000u) {                       // drawn again only when it moved enough to see
+		batt_ms = now;
+		const uint8_t p = BATTERY_Percent();
+		if (p / 7u != s_batt / 7u)
+			s_dirty = true;
+	}
+	if (s_note && now - s_note_ms > 2500u)
+		s_note = 0, s_dirty = true;
+	if (full)
+		s_drawn = 0xFF;
+	if (full || s_dirty)
+		draw_all();
 	return APPS_STAY;
 }
 
-USER_APP_RX("P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");
+// ---- as a mode of the main screen (MODULATION) ----
+static bool     s_vmode;
+static uint32_t s_vm_said;
+
+static void vm_tick(bool run)
+{
+	char b[24];
+
+	if (!run) {
+		if (s_vmode) {
+			rx_stop();
+			RADIO_Apply();
+			s_vmode = false;
+		}
+		return;
+	}
+	rx_turn();
+	if (s_src && s_src != s_vm_said) {                   // who talks, once a call
+		char *o = who(b, s_dst, s_private);
+
+		if (s_enc)
+			Put(o, " ENC");
+		else
+			PutInt(Put(o, " "), (int)s_src);
+		APP_ModeSay(b, s_enc ? COLOR_WARN : COLOR_INFO);
+		s_vm_said = s_src;
+	}
+	if (ms() - s_heard_ms > 2000u)
+		s_src = s_vm_said = 0;
+}
+
+static void kept_load(void)
+{
+	const StorageFeature_t *st = wv_store();
+
+	memset(&s_k, 0, sizeof s_k);
+	if (!st || st->load(KEPT_KEY, &s_k, sizeof s_k) != sizeof s_k) {
+		s_k.tg = 1;
+		s_k.nac = 0x293;
+		s_k.id = 1;
+		s_k.unit = 2;
+		s_k.sq = SQ_ANY;
+		s_k.vol = 5;
+		s_k.g[0].id = 1;
+	}
+	memcpy(&s_saved, &s_k, sizeof s_k);
+}
+
+static void enter(void)
+{
+	s_wv_busy = false;
+	s_wv_internal = APP_RxInternal();
+	theme_read();
+	kept_load();
+	s_wv = s_k.vol - 1u < 9u ? s_k.vol : 5u;
+	s_inv = false;
+	s_wire = false;
+	s_tr = T_OFF;
+	s_oncall = s_following = false;
+	s_nhit = 0;
+	P25_Reset();
+	s_src = s_vm_said = 0;
+	s_heard_ms = ms() - 5000u;
+	if (gAppMode) {                                      // as the main screen's mode
+		s_in = 0;
+		s_vmode = rx_start();
+		return;
+	}
+	const InputFeature_t *f = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
+
+	s_in = f && f->size >= sizeof *f && f->claim(INPUT_PTT) ? f : 0;
+	s_view = V_HOME;
+	s_edit = 0;
+	s_note = 0;
+	s_rx_on = false;
+	s_first = ptt_down();
+	s_drawn = 0xFF;
+	s_led = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, LIGHT_FEATURE_REV);
+	s_open_ms = gAppsUptimeMs;
+	s_dirty = true;
+	APP_OwnSide();
+	s_waiting = s_first;
+	if (!s_waiting && !rx_start() && !s_wv_busy)
+		note("NO ROOM TO LISTEN");
+}
+
+static void leave(void)
+{
+	TEXT_End();
+	led(false, false);
+	s_led = 0;
+	if (s_in)
+		s_in->release(INPUT_PTT);
+	s_in = 0;
+	if (s_vmode) {
+		if (!APP_Background(vm_tick))
+			vm_tick(false);
+		return;
+	}
+	save();
+	rx_stop();
+	RADIO_Apply();
+}
+
+static bool own_rx(void) { return true; }
+USER_APP_FULL("P25", enter, key, tick, leave, false, true,
+            "PTT  TALK\nUP/DN  CHANNEL\nMENU  SETTINGS\n1  TALKGROUPS\n2  RECENT\n3  ZONE\n4  VFO\n5  SCAN\n6  SWEEP\n9  FOLLOW\n7/8  WIRE LEVEL\nEXIT  LEAVE", own_rx);
+#pragma clang attribute pop

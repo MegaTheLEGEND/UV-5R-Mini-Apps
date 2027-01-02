@@ -2,6 +2,7 @@
 // uses (ISC): two protected by a Golay code, two not. They are read by how sure each symbol was, which finds the right word in
 // noise where counting wrong bits (three a word at most) does not.
 #include "avoice.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 #ifndef PITCH_COST
 #define PITCH_COST 3                     // what a pitch step (1.5 %) from the last frame costs, 16 a level
@@ -155,3 +156,4 @@ void AVOICE_Mend(const int8_t soft[36], uint8_t bits[AVOICE_BITS], int16_t tab[2
 		last->loud = (uint8_t)(w[0] >> 12 & 15u);
 	}
 }
+#pragma clang attribute pop

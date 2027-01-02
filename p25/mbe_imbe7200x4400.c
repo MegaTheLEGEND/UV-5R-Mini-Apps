@@ -22,6 +22,8 @@
 
 #include "mbelib.h"
 #include "imbe7200x4400_const.h"
+#include "alloc.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 void
 mbe_dumpImbe4400Data (char *imbe_d)
@@ -172,9 +174,8 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   int b0, b2, bm;
   float Cik[7][11], rho, flokl[57], deltal[57];
   float Sum77, Tl[57], Gm[7], Ri[7], sum, c1, c2;
-  const float *ba1, *ba2;
+  static uint8_t al[56];
   char tmpstr[13];
-  const unsigned char *bo1, *bo2;
   char bb[58][12];
 
 
@@ -196,28 +197,19 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
     {
       if ((b0 >= 216) && (b0 <= 219))
         {
-#ifdef IMBE_DEBUG
-          printf ("Silence\n");
-#endif
         }
       else
         {
-#ifdef IMBE_DEBUG
-          printf ("Invalid fundamental frequency\n");
-#endif
         }
       return (1);
     }
 
-  cur_mp->w0 = ((float) (4 * M_PI) / (float) ((float) b0 + 39.5));
+  cur_mp->w0 = ((float) (4 * ((float)M_PI)) / (float) ((float) b0 + 39.5f));
 
   // decode L from w0
-  L = (int) (0.9254 * (int) ((M_PI / cur_mp->w0) + 0.25));
+  L = (int) (0.9254f * (int) ((((float)M_PI) / cur_mp->w0) + 0.25f));
   if ((L > 56) || (L < 9))
     {
-#ifdef IMBE_DEBUG
-      printf ("invalid L: %i\n", L);
-#endif
       return (1);
     }
   cur_mp->L = L;
@@ -235,22 +227,39 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
       cur_mp->K = 12;
     }
 
-#ifdef IMBE_DEBUG
-  printf ("b0:%i L:%i K:%i\n", b0, L, K);
-#endif
 
   // read bits from imbe_d into b0..bL+1
-  bo1 = bo[L9][0];
-  bo2 = bo1 + 1;
-  for (i = 6; i < 85; i++)
+  // the bits in the order they are sent: b2's top three, b3.. from the most significant down, then among them the
+  // voicing bits and b2's next two, and b2's last
+  {
+    static uint8_t scan[73];
+    int n = 0, thr, top = 0, at = 6, s = 0;
+
+    alloc_of (L, al);
+    for (i = 0; i < L - 1; i++)
+      if (al[i] > top)
+        top = al[i];
+    for (thr = top; thr && n < 73 - K; thr--)
+      for (i = 0; i < L - 1 && n < 73 - K; i++)
+        if (thr <= al[i])
+          scan[n++] = (uint8_t) i;
     {
-      bb[*bo1][*bo2] = imbe_d[i];
-#ifdef IMBE_DEBUG
-      printf ("bo1: %i,bo2: %i, ", *bo1, *bo2);
-#endif
-      bo1 += 2;
-      bo2 += 2;
+      static uint8_t next[56];
+      for (i = 0; i < L - 1; i++)
+        next[i] = al[i];
+      for (i = 5; i >= 3; i--)
+        bb[2][i] = imbe_d[at++];
+      for (s = 0; s < 39; s++)
+        bb[3 + scan[s]][--next[scan[s]]] = imbe_d[at++];
+      for (i = K - 1; i >= 0; i--)
+        bb[1][i] = imbe_d[at++];
+      bb[2][2] = imbe_d[at++];
+      bb[2][1] = imbe_d[at++];
+      for (; s < n; s++)
+        bb[3 + scan[s]][--next[scan[s]]] = imbe_d[at++];
+      bb[2][0] = imbe_d[at++];
     }
+  }
 
   // Vl
   j = 1;
@@ -286,35 +295,22 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   tmpstr[5] = bb[2][0] + 48;
   b2 = strtol (tmpstr, NULL, 2);
   Gm[1] = B2[b2];
-#ifdef IMBE_DEBUG
-  printf ("G1: %e, %s, %i\n", Gm[1], tmpstr, b2);
-#endif
 
-#ifdef IMBE_DEBUG
-  printf ("tmpstr: %s b2: %i g1: %e\n", tmpstr, b2, Gm[1]);
-#endif
 
   // decode G2..G6 (from b3..b7) with annex E
   // equation 68
-  ba1 = ba[L9][0];
-  ba2 = ba1 + 1;
 
   for (i = 2; i < 7; i++)
     {
-      tmpstr[(int) *ba1] = 0;
+      tmpstr[al[i - 2]] = 0;
       k = 0;
-      for (j = ((int) *ba1 - 1); j >= 0; j--)
+      for (j = (al[i - 2] - 1); j >= 0; j--)
         {
           tmpstr[k] = bb[i + 1][j] + 48;
           k++;
         }
       bm = strtol (tmpstr, NULL, 2);
-      Gm[i] = (*ba2 * ((float) bm - powf (2, (*ba1 - 1)) + (float) 0.5));
-#ifdef IMBE_DEBUG
-      printf ("G%i: %e, %s, %i, ba1: %e, ba2: %e\n", i, Gm[i], tmpstr, bm, *ba1, *ba2);
-#endif
-      ba1 += 2;
-      ba2 += 2;
+      Gm[i] = (gainstep[L9][i - 2] * 0.00001f * ((float) bm - powf (2, (al[i - 2] - 1)) + 0.5f));
     }
 
   // inverse DCT Gi to give Ri (also known as Ci,1)
@@ -331,19 +327,10 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
             {
               am = 2;
             }
-          sum = sum + ((float) am * Gm[m] * cosf ((M_PI * (float) (m - 1) * ((float) i - 0.5)) / (float) 6));
-#ifdef IMBE_DEBUG
-          printf ("sum: %e ", sum);
-#endif
+          sum = sum + ((float) am * Gm[m] * cosf ((((float)M_PI) * (float) (m - 1) * ((float) i - 0.5f)) / (float) 6));
         }
       Ri[i] = sum;
-#ifdef IMBE_DEBUG
-      printf ("R%i: %e\n", i, Ri[i]);
-#endif
     }
-#ifdef IMBE_DEBUG
-  printf ("R1: %e\n", Ri[1]);
-#endif
 
   // load b8..bL+1 into Ci,k
   m = 8;
@@ -352,7 +339,7 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
       Cik[i][1] = Ri[i];
       for (k = 2; k <= ImbeJi[L9][i - 1]; k++)
         {
-          Bm = hoba[L9][m - 8];
+          Bm = al[m - 3];
           for (b = 0; b < Bm; b++)
             {
               tmpstr[b] = bb[m][(Bm - b) - 1] + 48;
@@ -365,7 +352,7 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
             {
               tmpstr[Bm] = 0;
               bm = strtol (tmpstr, NULL, 2);
-              Cik[i][k] = ((quantstep[Bm - 1] * standdev[k - 2]) * (((float) bm - powf (2, (Bm - 1))) + 0.5));
+              Cik[i][k] = ((quantstep[Bm - 1] * standdev[k - 2]) * (((float) bm - powf (2, (Bm - 1))) + 0.5f));
             }
           m++;
         }
@@ -389,28 +376,25 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
                 {
                   ak = 2;
                 }
-              sum = sum + ((float) ak * Cik[i][k] * cosf ((M_PI * (float) (k - 1) * ((float) j - 0.5)) / (float) ji));
+              sum = sum + ((float) ak * Cik[i][k] * cosf ((((float)M_PI) * (float) (k - 1) * ((float) j - 0.5f)) / (float) ji));
             }
           Tl[l] = sum;
           l++;
         }
     }
-#ifdef IMBE_DEBUG
-  printf ("T1: %e\n", Tl[1]);
-#endif
 
   // determine log2Ml by applying ci,j to previous log2Ml 
   if (cur_mp->L <= 15)
     {
-      rho = 0.4;
+      rho = 0.4f;
     }
   else if (cur_mp->L <= 24)
     {
-      rho = (0.03 * (float) cur_mp->L) - 0.05;
+      rho = (0.03f * (float) cur_mp->L) - 0.05f;
     }
   else
     {
-      rho = 0.7;
+      rho = 0.7f;
     }
 
   // fix for when L > L(-1)
@@ -431,22 +415,13 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
       // eq. 75
       flokl[l] = ((float) prev_mp->L / (float) cur_mp->L) * (float) l;
       intkl[l] = (int) (flokl[l]);
-#ifdef IMBE_DEBUG
-      printf ("flokl: %e, intkl: %i ", flokl[l], intkl[l]);
-#endif
       // eq. 76
       deltal[l] = flokl[l] - (float) intkl[l];
-#ifdef IMBE_DEBUG
-      printf ("deltal: %e ", deltal[l]);
-#endif
       // eq 77
       Sum77 = Sum77 + ((((float) 1 - deltal[l]) * prev_mp->log2Ml[intkl[l]]) + (deltal[l] * prev_mp->log2Ml[intkl[l] + 1]));
     }
   Sum77 = ((rho / (float) cur_mp->L) * Sum77);
 
-#ifdef IMBE_DEBUG
-  printf ("Sum77: %e\n", Sum77);
-#endif
 
   // Part 2
   for (l = 1; l <= cur_mp->L; l++)
@@ -455,9 +430,6 @@ mbe_decodeImbe4400Parms (char *imbe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
       c2 = (rho * deltal[l] * prev_mp->log2Ml[intkl[l] + 1]);
       cur_mp->log2Ml[l] = Tl[l] + c1 + c2 - Sum77;
       cur_mp->Ml[l] = powf (2, cur_mp->log2Ml[l]);
-#ifdef IMBE_DEBUG
-      printf ("rho: %e c1: %e c2: %e Sum77: %e T%i: %e log2M%i: %e M%i: %e\n", rho, c1, c2, Sum77, l, Tl[l], l, cur_mp->log2Ml[l], l, cur_mp->Ml[l]);
-#endif
     }
 
   return (0);
@@ -587,3 +559,4 @@ mbe_processImbe7200x4400Frame (short *aout_buf, int *errs, int *errs2, char *err
 #ifdef __clang__
 #pragma clang attribute pop
 #endif
+#pragma clang attribute pop

@@ -593,9 +593,14 @@ static void sample(int32_t in)
 		f = s->before + s->after - 2.0f * s->best;      // the top of the parabola through the three
 		s->frac = f < 0 ? 0.5f * (s->before - s->after) / f : 0;
 		s->best = 0;
-		s->a = s->a != 0 && s->b_a * s->a > 0 ? s->a + K_SYNC * (s->b_a - s->a) : s->b_a;   // follows the syncs slowly: the weights belong to it
-		s->m = s->m != 0 ? s->m + K_SYNC * (s->b_m - s->m) : s->b_m;
 		s->due = s->fly && s->b_at + 2u >= s->fly && s->b_at <= s->fly + 2u;
+		if (s->due && s->a != 0 && s->b_a * s->a > 0) {
+			s->a += K_SYNC * (s->b_a - s->a);
+			s->m += K_SYNC * (s->b_m - s->m);
+		} else {
+			s->a = s->b_a;
+			s->m = s->b_m;
+		}
 		s->fly = 0;
 		start(s->b_at);
 	} else if (s->fly && !s->best && s->n - 1u == s->fly + 3u) {   // none found where it was due: take it as there
