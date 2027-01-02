@@ -1,7 +1,7 @@
 {
   "name": "M17",
   "title": "M17",
-  "version": "3.0",
+  "version": "3.1",
   "category": "Digital",
   "description": "Experimental. M17 receive and talk from the built-in microphone. Not yet tried on a radio. Free at github.com/MegaTheLEGEND.",
   "warning": "Talking transmits, with the radio chip's transmit filters off. Not tried with another radio. Never tested on NRFB. Use a dummy load.",
@@ -27,6 +27,6 @@
   ],
   "needs": "SYS_Feature",
   "author": "@MegaTheLEGEND",
-  "news": "3.0: talks as well as listens. Talking transmits; read the warning. Not yet tried with another maker's radio.",
+  "news": "3.1: FM audio sounds right again after leaving the app.",
   "picture": "m17.png"
 }

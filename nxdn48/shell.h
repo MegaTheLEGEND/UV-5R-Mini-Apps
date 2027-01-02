@@ -237,6 +237,8 @@ static void unpark(void)
 
 static void rx_stop(void)
 {
+	// the audio filters back on (regs turned them off): the radio itself leaves REG_2B at 0
+	BK4819_WriteRegister(0x2B, 0);
 	if (s_wire)
 		WIRE_Stop();
 	s_wire = false;

@@ -1,6 +1,6 @@
 // D-STAR, two-way: received and decoded here (dstarrx.c, dvoice.c), talked from the built-in microphone (dstartx.c,
 // ambeq.c, imbe.cpp).
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODES "D-STAR"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

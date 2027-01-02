@@ -1,6 +1,6 @@
 // NXDN, two-way: received and decoded here (nxdnrx.c, avoice.c), talked from the built-in microphone (nxdntx.c,
 // ambeq.c, imbe.cpp). NXDN48, with trunk following (trunk.h). NXDN96 is its own app (nxdn96.c).
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODES "NXDN48"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

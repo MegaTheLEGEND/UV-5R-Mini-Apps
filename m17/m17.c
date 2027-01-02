@@ -1,5 +1,5 @@
 // M17, two-way: received and decoded here (m17rx.c, codec2.c), talked from the built-in microphone (m17tx.c, c2enc.c).
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODES "M17"                                  // MODULATION offers it
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

@@ -1,7 +1,7 @@
 // P25: P25 Phase 1 voice as a radio of its own. Listens on the radio's channel or frequency (the same memories
 // and zones as the main screen), talks from the built-in microphone, and keeps its own talkgroups, ID and NAC.
 // MODULATION offers it: on such a channel the main screen hears P25, and PTT opens this.
-#define APP_VERSION "3.0"
+#define APP_VERSION "3.1"
 #define APP_MODE 1
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"
@@ -308,6 +308,8 @@ static void unpark(void)
 
 static void rx_stop(void)
 {
+	// the audio filters back on (regs turned them off): the radio itself leaves REG_2B at 0
+	BK4819_WriteRegister(0x2B, 0);
 	if (s_wire)
 		WIRE_Stop();
 	s_wire = false;
