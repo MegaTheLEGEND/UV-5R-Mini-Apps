@@ -1,13 +1,13 @@
 {
   "name": "SOFT TNC",
   "title": "SOFT TNC",
-  "version": "0.94",
+  "version": "0.96",
   "author": "@ok1cdj",
   "category": "Data",
-  "description": "NO HARDWARE MODIFICATION NEEDED. A KISS TNC for APRS and packet radio, 1200 Bd, over Bluetooth or the cable. It decodes the received sound in software, not with the radio chip's FSK modem: 52 to 61 of 64 test packets. For a [web page with a packet terminal](https://uv5r-tnc.ok1cdj.com/), Packet Commander and other KISS programs. Keys: UP/DOWN APRS, VFO or typed frequency, six digits a frequency in kHz, V/M Bluetooth, 0 lets the phone transmit, MENU filters.",
+  "description": "NO HARDWARE MODIFICATION NEEDED. A KISS TNC for APRS and packet radio, 1200 Bd, over Bluetooth or the cable. It decodes the received sound in software, not with the radio chip's FSK modem: 52 to 61 of 64 test packets. For a [web page with a packet terminal](https://uv5r-tnc.ok1cdj.com/), Packet Commander and other KISS programs. Keys: UP/DOWN APRS, VFO or typed frequency, six digits a frequency in kHz, V/M Bluetooth, 0 lets the phone transmit (held 2 s: remembered), MENU filters.",
   "system": "1.0.22",
   "sources": ["softtnc.c", "softtnc_ble.c", "softtnc_ble.h"],
   "picture": "softtnc.png",
-  "warning": "Beta, tried on two NRFB radios. After key 0 a phone transmits on the frequency listened to, 144.800 MHz to begin with; the PC on the VFO frequency.",
-  "news": "0.94: after key 0 the phone or the web page transmits on the APRS or typed frequency too, not on the VFO only, and the page says why a packet did not go out. Programs that can set the frequency (KISS 0xEA) may do so. 0.93: on Open UV-5R Mini 1.0.28 it hears more packets, also with BLUETOOTH on in the radio's menu. 0.92: built with the newest system sources it keeps its settings on older systems too. 0.91: a packet waits for the end of the transmission before it goes to the phone, so that the next one of a BBS is not disturbed."
+  "warning": "Beta, tried on two NRFB radios. After key 0 a phone transmits on the frequency listened to, 144.800 MHz to begin with; anybody near can connect; the PC on the VFO frequency.",
+  "news": "0.96: 0 held for 2 s keeps the leave to transmit for one frequency, until 0 is pressed again; TX ON is shown in red. 0.95: frames of a connection go out in one transmission, six can wait, and received ones with one wrong bit are repaired too. A/B goes to the soldered wire only when pressed twice. 0.94: after key 0 the phone or the web page transmits on the APRS or typed frequency too, not on the VFO only, and the page says why a packet did not go out. Programs that can set the frequency (KISS 0xEA) may do so. 0.93: on Open UV-5R Mini 1.0.28 it hears more packets, also with BLUETOOTH on in the radio's menu. 0.92: built with the newest system sources it keeps its settings on older systems too. 0.91: a packet waits for the end of the transmission before it goes to the phone, so that the next one of a BBS is not disturbed."
 }
