@@ -21,7 +21,7 @@
 #include "board.h"
 
 #define APP_HOME 1
-#define APP_VERSION "1.5"
+#define APP_VERSION "1.6"
 #define APP_SYSTEM "1.0.26"
 
 typedef struct { uint16_t at; uint8_t w, h; int8_t x, y; uint8_t adv; } Glyph_t;
@@ -600,11 +600,14 @@ static void keep(void)                   /* one save in 5 s is taken: else again
 		s_save--;
 }
 
+static int8_t   s_dir = 1;               /* the scan's way */
+
 static void scan_on(void)
 {
 	if (!s_menu)
 		return;
 	s_scan_from = (int16_t)APP_Channel();
+	s_dir = 1;
 	s_menu->scan(1);
 }
 
@@ -619,14 +622,32 @@ static bool scan_add(bool on)
 	return true;
 }
 
-/* 0 while the scan is held: this channel out, and on from the next one */
+/* The channels skipped with 0: here only, so until the radio is switched off (or the app's memory goes to another app) */
+static uint8_t  s_skip[(CHANNEL_COUNT + 7u) / 8u];
+
+static bool skipped(int ch) { return ch >= 0 && ch < (int)CHANNEL_COUNT && (s_skip[ch >> 3] >> (ch & 7) & 1u); }
+
+/* 0 while the scan is held: this channel out for now, and on from the next one */
 static void scan_skip(void)
 {
-	s_menu->scan(0);
-	if (scan_add(false))
-		note("SKIPPED");
-	APP_Step(1);                             /* off it first: a signal still there would hold the scan again */
-	s_menu->scan(1);
+	int ch = APP_Channel();
+
+	s_skip[ch >> 3] |= (uint8_t)(1u << (ch & 7));
+	note("SKIPPED");
+	s_menu->scan(s_dir);
+}
+
+/* 7: back in when 0 skipped it; else the channel's own SCAN ADD, which stays */
+static void scan_or_not(void)
+{
+	SetRow_t o;
+	int ch = APP_Channel();
+
+	if (skipped(ch)) {
+		s_skip[ch >> 3] &= (uint8_t)~(1u << (ch & 7));
+		note("SCAN ON");
+	} else
+		(void)scan_add(!(s_menu && s_menu->get(ID_SCAN_ADD, &o) && o.b == 1));
 }
 
 static void open_app(const char *name, const char *it)   /* it: its name in an Italian build */
@@ -668,11 +689,8 @@ static void second(int d)
 		turn(ID_POWER, APP_Vfo()->power == POWER_HIGH ? 1 : -1, false);
 		note(APP_Vfo()->power == POWER_HIGH ? "POWER HIGH" : "POWER LOW");
 		break;
-	case 7: {
-		SetRow_t o;
-		scan_add(!(s_menu && s_menu->get(ID_SCAN_ADD, &o) && o.b == 1));
-		break;
-	}
+	case 7: scan_or_not(); break;
+
 	case 8:
 		s_night = !s_night;
 		note(s_night ? "NIGHT" : "DAY");
@@ -989,6 +1007,8 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	if (s_menu && s_menu->scanning()) {          /* UP/DN turn it, any other key stops it there */
+		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN)
+			s_dir = k == KEY_ACT_UP ? 1 : -1;
 		s_menu->scan(k == KEY_ACT_UP ? 1 : k == KEY_ACT_DOWN ? -1 : 0);
 		if (k == KEY_ACT_EXIT && s_scan_from >= 0)
 			(void)APP_TuneChannel(s_scan_from);  /* EXIT: back to where it began */
@@ -1052,6 +1072,11 @@ static AppsResult_t tick(bool full)
 	hold_tick();
 	if (s_go)
 		return APPS_EXIT;
+	if (s_menu && s_menu->scanning() && skipped(APP_Channel())) {   /* a signal on a skipped one: on at once, nothing shown */
+		if (s_menu->scanning() == 2)
+			s_menu->scan(s_dir);
+		st = 0;
+	}
 	if (s_night && !s_lit)
 		light();
 	if (s_save && st != 2u && (s_save_ms = (uint16_t)(s_save_ms + APP_TICK_MS)) >= 1000u)
