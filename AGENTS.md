@@ -73,7 +73,7 @@ Fix a bug in every copy, and compare the files first: some copies differ on purp
 
 | Files | Where |
 | --- | --- |
-| `wirecheck.h`, `wirevol.h` | the digital voice apps (`dmr`, `dpmr`, `dstar`, `m17`, `nxdn`, `p25`, `p25p2`, `ysf` and others) |
+| `wirecheck.h`, `wirevol.h` | the digital voice apps (`dmr`, `dpmr`, `dstar`, `m17`, `nxdn48`, `p25`, `p25p2`, `ysf` and others) |
 | `mbe_*.c`, `mbelib*.h` | every app with an AMBE or IMBE voice coder |
 | The receivers (`dmrrx.c`, `nxdnrx.c`, ...) | the `-E` apps (`dmre`, `nxdne`, ...) are variants of the plain ones; `maxidmr` uses `dmr`'s receiver |
 | `nearby.c` and its files | `nearby` and `gmrs` (there `gmrs.c`) |
