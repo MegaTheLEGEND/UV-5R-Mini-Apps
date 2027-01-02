@@ -6,6 +6,7 @@
 #include "avoice.h"
 #include "mbe_sys.h"
 #include "mbelib.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 typedef struct {
 	mbe_parms cur, prev, enh;
@@ -74,3 +75,4 @@ int AVOICE_Frame(const uint8_t bits[AVOICE_BITS], int16_t out[160])
 #ifdef __clang__
 #pragma clang attribute pop
 #endif
+#pragma clang attribute pop

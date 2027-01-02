@@ -20,6 +20,31 @@
  */
 
 #include "ecc_const.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+
+// The data bits to flip for a syndrome. The code is perfect: exactly one pattern of at most three errors gives each
+// syndrome, so a few hundred tries replace a table of 2048 words.
+static int
+golayFix (int syn)
+{
+  int i, j, k;
+
+  if (__builtin_popcount (syn) <= 3)
+    return 0;
+  for (i = 0; i < 12; i++)
+    if (__builtin_popcount (syn ^ golayGenerator[i]) <= 2)
+      return 0x800 >> i;
+  for (i = 0; i < 12; i++)
+    for (j = i + 1; j < 12; j++)
+      if (__builtin_popcount (syn ^ golayGenerator[i] ^ golayGenerator[j]) <= 1)
+        return (0x800 >> i) | (0x800 >> j);
+  for (i = 0; i < 12; i++)
+    for (j = i + 1; j < 12; j++)
+      for (k = j + 1; k < 12; k++)
+        if (syn == (golayGenerator[i] ^ golayGenerator[j] ^ golayGenerator[k]))
+          return (0x800 >> i) | (0x800 >> j) | (0x800 >> k);
+  return 0;
+}
 
 void
 mbe_checkGolayBlock (long int *block)
@@ -44,7 +69,7 @@ mbe_checkGolayBlock (long int *block)
   syndrome = eccexpected ^ eccbits;
 
   databits = (int) (block_l >> 11);
-  databits = databits ^ golayMatrix[syndrome];
+  databits = databits ^ golayFix (syndrome);
 
   *block = (long) databits;
 }
@@ -177,3 +202,4 @@ mbe_7100x4400hamming1511 (char *in, char *out)
 #ifdef __clang__
 #pragma clang attribute pop
 #endif
+#pragma clang attribute pop

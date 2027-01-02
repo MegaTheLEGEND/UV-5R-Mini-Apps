@@ -7,6 +7,7 @@
 //   end    a mark of 48 bits in a voice frame's place
 #include "dv.h"
 #include "avoice.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 #ifndef ALONE
 #define ALONE 0.70f
@@ -127,8 +128,8 @@ static void header(void)
 		int x[2];
 		unsigned nm[4];
 		for (unsigned k = 0; k < 2u; k++) {
-			unsigned j = 2u * i + k, col = j < 336u ? j / 28u : 12u + (j - 336u) / 27u, row = j < 336u ? j % 28u : (j - 336u) % 27u;
-			x[k] = s->head[col + 24u * row];
+			unsigned j = 2u * i + k, col = j % 24u, row = j / 24u;
+			x[k] = s->head[(col < 12u ? 28u * col : 336u + 27u * (col - 12u)) + row];
 			x[k] = x[k] > 32 ? 32 : x[k] < -32 ? -32 : x[k];
 		}
 		s->path[i] = 0;
@@ -394,3 +395,4 @@ bool MODE_Who(char *b)
 	put(put(put(b, s->from), " > "), s->to);
 	return true;
 }
+#pragma clang attribute pop

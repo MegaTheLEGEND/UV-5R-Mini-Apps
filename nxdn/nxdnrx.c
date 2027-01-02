@@ -21,7 +21,6 @@ void *memset(void *to, int v, __SIZE_TYPE__ n);
 
 Nxdn_t gNxdn;
 bool   gNxdnInvert;
-bool   gNxdn96;
 
 #define RING  2048u                  // samples, 85 ms: the wire brings 32 at a time, voice is made between
 #define HIST  256u
@@ -42,7 +41,8 @@ bool   gNxdn96;
 #define SPS   (gNxdn96 ? 5u : 10u)
 
 static const int8_t FSW[10] = { -3, 1, -3, 3, -3, -3, 3, 3, -1, 3 };
-static const uint8_t SCRAMBLER[48] = {
+extern const uint8_t SCRAMBLER[48];   // the sender scrambles with it too
+const uint8_t SCRAMBLER[48] = {
 	0x00, 0x00, 0x00, 0x82, 0xA0, 0x88, 0x8A, 0x00, 0xA2, 0xA8, 0x82, 0x8A, 0x82, 0x02, 0x20, 0x08, 0x8A, 0x20, 0xAA, 0xA2, 0x82, 0x08, 0x22, 0x8A,
 	0xAA, 0x08, 0x28, 0x88, 0x28, 0x28, 0x00, 0x0A, 0x02, 0x82, 0x20, 0x28, 0x82, 0x2A, 0xAA, 0x20, 0x22, 0x80, 0xA8, 0x8A, 0x08, 0xA0, 0xAA, 0x02 };
 
@@ -118,6 +118,7 @@ static float sync_at(uint32_t e, float *a, float *m)
 	return cov * cov / (var * 74.0f);
 }
 
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 static int crc6_ok(const uint8_t *d)            // 26 bits, then 6 of CRC
 {
 	unsigned c = 0x3Fu, r = 0;
@@ -349,6 +350,7 @@ static void frame(void)
 	}
 }
 
+#pragma clang attribute pop
 static float val(uint32_t k, float f) { float v = at(k); return v + f * (at(k + 1u) - v); }
 
 static void symbol(void)
@@ -385,7 +387,7 @@ static void symbol(void)
 	}
 }
 
-static void begin(uint32_t end)                          // a frame whose sync ends at sample end
+__attribute__((minsize)) static void begin(uint32_t end)                          // a frame whose sync ends at sample end
 {
 	s->on = true;
 	memset(s->fr, 0, sizeof s->fr);
@@ -481,7 +483,7 @@ static void sample(int16_t in)
 	}
 }
 
-void NXDN_Poll(void)
+__attribute__((minsize)) void NXDN_Poll(void)
 {
 	if (!s)
 		return;

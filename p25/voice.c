@@ -5,6 +5,7 @@
 #include "voice.h"
 #include "mbe_sys.h"
 #include "mbelib.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 typedef struct {
 	mbe_parms cur, prev, enh;
@@ -58,3 +59,4 @@ int VOICE_Frame(const uint8_t bits[18], int16_t out[160])
 	mbe_loudness(&s_v->loud, x, out);
 	return e1;
 }
+#pragma clang attribute pop

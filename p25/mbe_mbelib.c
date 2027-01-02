@@ -24,7 +24,7 @@
 #include "mbelib_const.h"
 
 /**
- * \return A pseudo-random float between [0.0, 1.0].
+ * \return A pseudo-random float between [0.0f, 1.0f].
  * See http://www.azillionmonkeys.com/qed/random.html for further improvements
  */
 static float
@@ -39,17 +39,17 @@ mbe_rand()
 static float
 mbe_rand_phase()
 {
-  return mbe_rand() * (((float)M_PI) * 2.0F) - ((float)M_PI);
+  return mbe_rand() * (((float)((float)M_PI)) * 2.0F) - ((float)((float)M_PI));
 }
 
 void
-mbe_printVersion (char *str)
+__attribute__((minsize)) mbe_printVersion (char *str)
 {
   sprintf (str, "%s", MBELIB_VERSION);
 }
 
 void
-mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
+__attribute__((minsize)) mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 {
 
   int l;
@@ -71,7 +71,7 @@ mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 }
 
 void
-mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
+__attribute__((minsize)) mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 {
 
   int l;
@@ -93,12 +93,12 @@ mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 }
 
 void
-mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced)
+__attribute__((minsize)) mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced)
 {
 
   int l;
 
-  prev_mp->w0 = 0.09378;
+  prev_mp->w0 = 0.09378f;
   prev_mp->L = 30;
   prev_mp->K = 10;
   prev_mp->gamma = (float) 0;
@@ -116,7 +116,7 @@ mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_e
 }
 
 void
-mbe_spectralAmpEnhance (mbe_parms * cur_mp)
+__attribute__((minsize)) mbe_spectralAmpEnhance (mbe_parms * cur_mp)
 {
 
   float Rm0, Rm1, R2m0, R2m1, Wl[57];
@@ -138,18 +138,18 @@ mbe_spectralAmpEnhance (mbe_parms * cur_mp)
     {
       if (cur_mp->Ml[l] != 0)
         {
-          Wl[l] = sqrtf (cur_mp->Ml[l]) * powf ((((float) 0.96 * M_PI * ((R2m0 + R2m1) - ((float) 2 * Rm0 * Rm1 * cosf (cur_mp->w0 * (float) l)))) / (cur_mp->w0 * Rm0 * (R2m0 - R2m1))), (float) 0.25);
+          Wl[l] = sqrtf (cur_mp->Ml[l]) * powf ((((float) 0.96f * ((float)M_PI) * ((R2m0 + R2m1) - ((float) 2 * Rm0 * Rm1 * cosf (cur_mp->w0 * (float) l)))) / (cur_mp->w0 * Rm0 * (R2m0 - R2m1))), (float) 0.25f);
 
           if ((8 * l) <= cur_mp->L)
             {
             }
-          else if (Wl[l] > 1.2)
+          else if (Wl[l] > 1.2f)
             {
-              cur_mp->Ml[l] = 1.2 * cur_mp->Ml[l];
+              cur_mp->Ml[l] = 1.2f * cur_mp->Ml[l];
             }
-          else if (Wl[l] < 0.5)
+          else if (Wl[l] < 0.5f)
             {
-              cur_mp->Ml[l] = 0.5 * cur_mp->Ml[l];
+              cur_mp->Ml[l] = 0.5f * cur_mp->Ml[l];
             }
           else
             {
@@ -171,7 +171,7 @@ mbe_spectralAmpEnhance (mbe_parms * cur_mp)
     }
   if (sum == 0)
     {
-      gamma = (float) 1.0;
+      gamma = (float) 1.0f;
     }
   else
     {
@@ -186,7 +186,7 @@ mbe_spectralAmpEnhance (mbe_parms * cur_mp)
 }
 
 void
-mbe_synthesizeSilencef (float *aout_buf)
+__attribute__((minsize)) mbe_synthesizeSilencef (float *aout_buf)
 {
 
   int n;
@@ -201,7 +201,7 @@ mbe_synthesizeSilencef (float *aout_buf)
 }
 
 void
-mbe_synthesizeSilence (short *aout_buf)
+__attribute__((minsize)) mbe_synthesizeSilence (short *aout_buf)
 {
 
   int n;
@@ -222,9 +222,9 @@ mbe_synthesizeSilence (short *aout_buf)
  *              and size to the next. The harmonics peak together, as the standard (TIA-102.BABA) has it: a voice's pulse is
  *              sharp. The upper ones are strewn by chance, the more so the more of the frame is noise.
  *   unvoiced   noise: a random spectrum with each band's size, made into 208 samples by one inverse transform, the frames
- *              overlapping by 48. One sine for each band, as it was, whistles and gargles.
+ *              overlapping by 48.f One sine for each band, as it was, whistles and gargles.
  * PSIl is a harmonic's phase without the chance, kept within one turn; all start at 0 (at a quarter turn, as mbelib has it, the
- * pulse is blunt: its peak over its mean 2.9, not 3.4).
+ * pulse is blunt: its peak over its mean 2.9f, not 3.4f).
  */
 typedef struct
 {
@@ -234,7 +234,7 @@ typedef struct
 static mbe_noise *s_noise;
 
 void
-mbe_useNoise (mbe_noise * room)
+__attribute__((minsize)) mbe_useNoise (mbe_noise * room)
 {
   int n;
 
@@ -251,7 +251,7 @@ mbe_useNoise (mbe_noise * room)
 static inline float
 mbe_sinf (float x)
 {
-  return cosf (x - (float) (M_PI / 2));
+  return cosf (x - (float) (((float)M_PI) / 2));
 }
 
 static inline void
@@ -296,7 +296,7 @@ mbe_ifft128 (float *z)
     }
   for (half = 1; half < 128; half <<= 1)
     {
-      mbe_osc_start (&w, 0, (float) M_PI / (float) half);
+      mbe_osc_start (&w, 0, (float) ((float)M_PI) / (float) half);
       for (k = 0; k < half; k++)
         {
           for (i = k; i < 128; i += 2 * half)
@@ -328,7 +328,7 @@ mbe_unvoiced (float *out, const mbe_parms * p)
       return;
     }
   z = s_noise->z;
-  perbin = (float) (2 * M_PI / 256) / p->w0;
+  perbin = (float) (2 * ((float)M_PI) / 256) / p->w0;
   z[0] = z[1] = 0;
   for (k = 1; k < 128; k++)
     {
@@ -336,7 +336,7 @@ mbe_unvoiced (float *out, const mbe_parms * p)
       if (l != last)
         {
           /* the power of a band is 11.7 w0 M^2 (TIA-102.BABA's scaling, with this synthesis' voiced part at half its size), spread
-             over the 40.7 w0 bins of it; a bin with both parts even from -1 to 1 gives 4/3 */
+             over the 40.7f w0 bins of it; a bin with both parts even from -1 to 1 gives 4/3 */
           size = l >= 1 && l <= p->L && !p->Vl[l] ? p->Ml[l] * 0.464F : 0;
           last = l;
         }
@@ -347,7 +347,7 @@ mbe_unvoiced (float *out, const mbe_parms * p)
   if (any)
     {
       /* 256 real samples from 128 complex ones: even ones in the real parts, odd ones in the imaginary */
-      mbe_osc_start (&w, (float) (2 * M_PI / 256), (float) (2 * M_PI / 256));
+      mbe_osc_start (&w, (float) (2 * ((float)M_PI) / 256), (float) (2 * ((float)M_PI) / 256));
       for (k = 1; k <= 64; k++)
         {
           m = 128 - k;
@@ -373,7 +373,7 @@ mbe_unvoiced (float *out, const mbe_parms * p)
     }
   for (n = 0; n < 48; n++)              /* the crossing, of equal power */
     {
-      a = ((float) n + 0.5F) * (float) (1.0 / 48);
+      a = ((float) n + 0.5F) * (float) (1.0f / 48);
       b = 1.0F - a;
       out[56 + n] += (a * z[n] + b * 0.125F * (float) s_noise->keep[56 + n]) / sqrtf (a * a + b * b);
     }
@@ -424,7 +424,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
   for (l = 1; l <= 56; l++)
     {
       cur_mp->PSIl[l] = prev_mp->PSIl[l] + ((pw0 + cw0) * ((float) (l * N) / (float) 2));
-      cur_mp->PSIl[l] -= (float) (2 * M_PI) * (float) (int) (cur_mp->PSIl[l] * (float) (1 / (2 * M_PI)));
+      cur_mp->PSIl[l] -= (float) (2 * ((float)M_PI)) * (float) (int) (cur_mp->PSIl[l] * (float) (1 / (2 * ((float)M_PI))));
       phase = l <= cur_mp->L / 4 ? 0 : mbe_rand_phase () * (float) uv / (float) cur_mp->L;
       cur_mp->PHIl[l] = cur_mp->PSIl[l] + phase;
     }
@@ -437,8 +437,8 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
         {
           // eq 134 to 138: one oscillator whose step grows from the last pitch to this one, ending at this frame's phase
           phase = cur_mp->PHIl[l] - prev_mp->PHIl[l] - (pw0 + cw0) * ((float) (l * N) / 2.0F);
-          turn = phase * (float) (1 / (2 * M_PI));
-          phase -= (float) (2 * M_PI) * (float) (int) (turn >= 0 ? turn + 0.5F : turn - 0.5F);
+          turn = phase * (float) (1 / (2 * ((float)M_PI)));
+          phase -= (float) (2 * ((float)M_PI)) * (float) (int) (turn >= 0 ? turn + 0.5F : turn - 0.5F);
           mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l + phase / (float) N + (cw0 - pw0) * (float) l / (float) (2 * N));
           mbe_osc_start (&o2, 0, (cw0 - pw0) * (float) l / (float) N);
           a = prev_mp->Ml[l];
@@ -458,7 +458,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l);
           for (n = 0; n < N - 55; n++)
             {
-              aout_buf[n] += Ws[n + N] * prev_mp->Ml[l] * mbe_osc_next (&o1);
+              aout_buf[n] += Ws_at (n + N) * prev_mp->Ml[l] * mbe_osc_next (&o1);
             }
         }
       if (cv)                           // eq 132, 133
@@ -466,7 +466,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o2, cur_mp->PHIl[l] - cw0 * (float) (l * (N - 55)), cw0 * (float) l);
           for (n = 55; n < N; n++)
             {
-              aout_buf[n] += Ws[n] * cur_mp->Ml[l] * mbe_osc_next (&o2);
+              aout_buf[n] += Ws_at (n) * cur_mp->Ml[l] * mbe_osc_next (&o2);
             }
         }
     }
@@ -479,7 +479,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
 #define WANT 3600.0F
 #define SLOW 200                        /* frames, 4 s */
 void
-mbe_loudness (mbe_loud * s, const float *in, short *out)
+__attribute__((minsize)) mbe_loudness (mbe_loud * s, const float *in, short *out)
 {
   int n;
   float v, m, r = 0, g = s->gain, want, step;
@@ -488,7 +488,7 @@ mbe_loudness (mbe_loud * s, const float *in, short *out)
     {
       r += in[n] * in[n];
     }
-  r *= (float) (1.0 / 160);
+  r *= (float) (1.0f / 160);
   if (r > 400.0F && r > 0.01F * s->level)        /* 20 dB below the speech: a pause */
     {
       s->n += s->n < SLOW;
@@ -498,7 +498,7 @@ mbe_loudness (mbe_loud * s, const float *in, short *out)
   want = s->n ? WANT / sqrtf (s->level + 400.0F) : 6.0F;
   want = want > 60.0F ? 60.0F : want;
   s->gain += (s->n < 10 ? 0.3F : 0.05F) * (want - g);
-  step = (s->gain - g) * (float) (1.0 / 160);
+  step = (s->gain - g) * (float) (1.0f / 160);
   for (n = 0; n < 160; n++)
     {
       g += step;
@@ -514,7 +514,7 @@ mbe_loudness (mbe_loud * s, const float *in, short *out)
 }
 
 void
-mbe_synthesizeSpeech (short *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp, int uvquality)
+__attribute__((minsize)) mbe_synthesizeSpeech (short *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp, int uvquality)
 {
   float float_buf[160];
 
@@ -523,7 +523,7 @@ mbe_synthesizeSpeech (short *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp, 
 }
 
 void
-mbe_floattoshort (float *float_buf, short *aout_buf)
+__attribute__((minsize)) mbe_floattoshort (float *float_buf, short *aout_buf)
 {
 
   short *aout_buf_p;

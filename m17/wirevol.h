@@ -8,6 +8,7 @@
 #include "bt/bt.h"
 #include "app/appdata.h"
 #include "driver/extflash.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 // Keep PC6 when built with headers from before RX AUDIO.
 #ifndef SYS_FEATURE_RX_AUDIO
@@ -129,4 +130,5 @@ static bool wv_key(KEY_Code_t k, bool on)                // on: the app holds th
 		wv_set();
 	return true;
 }
+#pragma clang attribute pop
 #endif

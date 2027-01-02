@@ -16,7 +16,7 @@ typedef struct {
 	float    dev, mid;                            // the last frame's level size and middle, in samples' units
 } Nxdn_t;
 extern Nxdn_t gNxdn;
-extern bool   gNxdn96;                           // NXDN96: 4800 symbols a second (5 samples a symbol), the same frames
+#define gNxdn96 false                              // NXDN96: 4800 symbols a second (5 samples a symbol), the same frames
 extern bool   gNxdnInvert;                       // the receiver gives the deviation upside down
 
 #define NXDN_ROOM 7560u

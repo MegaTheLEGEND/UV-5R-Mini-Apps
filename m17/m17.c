@@ -1,9 +1,31 @@
-// M17: M17 read from the selected RX input and decoded here; the voice (Codec 2, LGPL 2.1: CODEC2-LICENSE) on the
-// speaker. Receive only. m17rx.c has the frames, dvapp.h the app (shared by four modes).
-#define APP_VERSION "1.5"
-#define APP_MODES "M17"                                  // MODULATION offers it (system 1.0.16)
+// M17, two-way: received and decoded here (m17rx.c, codec2.c), talked from the built-in microphone (m17tx.c, c2enc.c).
+#define APP_VERSION "2.0"
+#define APP_MODES "M17"                                  // MODULATION offers it
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"
-#include "dvapp.h"
+#include "field.h"
 
-USER_APP_RX("M17", enter, key, tick, leave, "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n7/8  WIRE LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");
+#define MODE_TITLE "M17"
+#define MODE_KEY   0x3237314Du                           // "M172"
+static const Field_t FIELDS[] = {
+	{ "MY CALL", F_TEXT, offsetof(Call_t, from), 9 },
+	{ "TO",      F_TEXT, offsetof(Call_t, to), 9 },
+};
+
+static void mode_defaults(Call_t *c)
+{
+	memcpy(c->from, "N0CALL", 7);
+	memcpy(c->to, "ALL", 4);
+}
+
+static void mode_reply(const char *who, Call_t *c)       // to the one who called (the first word of who)
+{
+	unsigned i = 0;
+
+	for (; i < 9u && who[i] && who[i] != ' ' && who[i] != '>'; i++)
+		c->to[i] = who[i];
+	c->to[i] = 0;
+}
+
+#include "shell.h"
+USER_APP_FULL("M17", enter, key, tick, leave, false, true, KEY_HELP, own_rx);

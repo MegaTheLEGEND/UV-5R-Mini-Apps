@@ -3,6 +3,9 @@
 The MIT License below, with the Commons Clause condition and a credit condition. You may use, copy, change and share this software,
 also inside a business. You may not sell it.
 
+**Digital voice apps.** `p25`, `m17`, `nxdn`, `nxdn96`, `dpmr`, `dstar` and `ysf` are not under the terms below: they are
+GPL-3.0-or-later with added terms, see [LICENSE-DIGITAL.md](LICENSE-DIGITAL.md).
+
 ## Credit condition
 
 Anyone who shares this software or a work made from it, as source or as a built image, or uses it in a product or

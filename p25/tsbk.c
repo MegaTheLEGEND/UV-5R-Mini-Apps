@@ -3,6 +3,7 @@
 // After the published descriptions of TIA-102.AABC and AABF. Grants and updates (op 0x00, 0x02, 0x03, and Motorola's patched groups,
 // maker 0x90) make the calls; 0x3A RFSS status gives the site, 0x3B the network.
 #include "tsbk.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 void *memset(void *to, int v, __SIZE_TYPE__ n);
 
@@ -96,3 +97,4 @@ void P25_Reset(void)
 	memset(&gP25, 0, sizeof gP25);
 	memset(s_band, 0, sizeof s_band);
 }
+#pragma clang attribute pop

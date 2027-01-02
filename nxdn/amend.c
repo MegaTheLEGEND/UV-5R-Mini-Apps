@@ -2,6 +2,7 @@
 // uses (ISC): two protected by a Golay code, two not. They are read by how sure each symbol was, which finds the right word in
 // noise where counting wrong bits (three a word at most) does not.
 #include "avoice.h"
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 
 #ifndef PITCH_COST
 #define PITCH_COST 3                     // what a pitch step (1.5 %) from the last frame costs, 16 a level
@@ -11,10 +12,14 @@
 #define LEAD_BAD 1                       // a word is given up only if another fits as well: the likeliest of a doubtful one is still
 #endif                                   // worth more than the last frame again (words lost at a noise of 1.1 levels: 5 %, not 22)
 
-static const uint8_t W[36] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2 };
-static const uint8_t X[36] = { 23, 10, 22, 9, 21, 8, 20, 7, 19, 6, 18, 5, 17, 4, 16, 3, 15, 2, 14, 1, 13, 0, 12, 10, 11, 9, 10, 8, 9, 7, 8, 6, 7, 5, 6, 4 };
-static const uint8_t Y[36] = { 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 0, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3 };
-static const uint8_t Z[36] = { 5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12, 22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6, 16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0 };
+extern const uint8_t W[36];
+const uint8_t W[36] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2 };
+extern const uint8_t X[36];
+const uint8_t X[36] = { 23, 10, 22, 9, 21, 8, 20, 7, 19, 6, 18, 5, 17, 4, 16, 3, 15, 2, 14, 1, 13, 0, 12, 10, 11, 9, 10, 8, 9, 7, 8, 6, 7, 5, 6, 4 };
+extern const uint8_t Y[36];
+const uint8_t Y[36] = { 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 0, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3 };
+extern const uint8_t Z[36];
+const uint8_t Z[36] = { 5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12, 22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6, 16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0 };
 
 // How much rarer a step of the pitch's upper bits, and of the loudness', is from one frame to the next than none (ln, tenths;
 // computer speech and a real call were alike)
@@ -155,3 +160,4 @@ void AVOICE_Mend(const int8_t soft[36], uint8_t bits[AVOICE_BITS], int16_t tab[2
 		last->loud = (uint8_t)(w[0] >> 12 & 15u);
 	}
 }
+#pragma clang attribute pop

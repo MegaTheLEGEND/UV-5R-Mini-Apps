@@ -43,13 +43,13 @@ mbe_rand_phase()
 }
 
 void
-mbe_printVersion (char *str)
+__attribute__((minsize)) mbe_printVersion (char *str)
 {
   sprintf (str, "%s", MBELIB_VERSION);
 }
 
 void
-mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
+__attribute__((minsize)) mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 {
 
   int l;
@@ -71,7 +71,7 @@ mbe_moveMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 }
 
 void
-mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
+__attribute__((minsize)) mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 {
 
   int l;
@@ -93,7 +93,7 @@ mbe_useLastMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp)
 }
 
 void
-mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced)
+__attribute__((minsize)) mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced)
 {
 
   int l;
@@ -116,7 +116,7 @@ mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_e
 }
 
 void
-mbe_spectralAmpEnhance (mbe_parms * cur_mp)
+__attribute__((minsize)) mbe_spectralAmpEnhance (mbe_parms * cur_mp)
 {
 
   float Rm0, Rm1, R2m0, R2m1, Wl[57];
@@ -186,7 +186,7 @@ mbe_spectralAmpEnhance (mbe_parms * cur_mp)
 }
 
 void
-mbe_synthesizeSilencef (float *aout_buf)
+__attribute__((minsize)) mbe_synthesizeSilencef (float *aout_buf)
 {
 
   int n;
@@ -201,7 +201,7 @@ mbe_synthesizeSilencef (float *aout_buf)
 }
 
 void
-mbe_synthesizeSilence (short *aout_buf)
+__attribute__((minsize)) mbe_synthesizeSilence (short *aout_buf)
 {
 
   int n;
@@ -234,7 +234,7 @@ typedef struct
 static mbe_noise *s_noise;
 
 void
-mbe_useNoise (mbe_noise * room)
+__attribute__((minsize)) mbe_useNoise (mbe_noise * room)
 {
   int n;
 
@@ -458,7 +458,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l);
           for (n = 0; n < N - 55; n++)
             {
-              aout_buf[n] += Ws[n + N] * prev_mp->Ml[l] * mbe_osc_next (&o1);
+              aout_buf[n] += ws_ (n + N) * prev_mp->Ml[l] * mbe_osc_next (&o1);
             }
         }
       if (cv)                           // eq 132, 133
@@ -466,7 +466,7 @@ mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp,
           mbe_osc_start (&o2, cur_mp->PHIl[l] - cw0 * (float) (l * (N - 55)), cw0 * (float) l);
           for (n = 55; n < N; n++)
             {
-              aout_buf[n] += Ws[n] * cur_mp->Ml[l] * mbe_osc_next (&o2);
+              aout_buf[n] += ws_ (n) * cur_mp->Ml[l] * mbe_osc_next (&o2);
             }
         }
     }
@@ -523,7 +523,7 @@ mbe_synthesizeSpeech (short *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp, 
 }
 
 void
-mbe_floattoshort (float *float_buf, short *aout_buf)
+__attribute__((minsize)) mbe_floattoshort (float *float_buf, short *aout_buf)
 {
 
   short *aout_buf_p;
