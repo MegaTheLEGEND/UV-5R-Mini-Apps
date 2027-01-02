@@ -20,6 +20,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [ANALOG HOME](analoghome) | an analog S-meter with five looks and a quick menu; a home screen | Tools |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
 | [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
+| [KISS BELL202](aprs_kiss_bell202) | fork of APRS KISS with software Bell 202 (1200/2200 Hz, 2x oversampling) receive for standard amateur APRS radios and digipeaters, persistent background SMS and station history | Bluetooth |
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |

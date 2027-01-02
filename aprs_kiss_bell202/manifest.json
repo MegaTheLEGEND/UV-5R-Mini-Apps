@@ -1,0 +1,15 @@
+{
+  "name": "KISS BELL202",
+  "title": "KISS BELL202",
+  "version": "1.0",
+  "author": "@yykast",
+  "category": "Bluetooth",
+  "description": "Fork of APRS KISS with software Bell 202 (1200/2200 Hz, 2x oversampling) receive for standard amateur APRS radios and digipeaters. Preserves background SMS and station history across menu re-entries, opens unread SMS on launch, and restores sync after TX.",
+  "system": "1.0.26",
+  "sources": [
+    "aprs_kiss_bell202.c"
+  ],
+  "picture": "aprs_kiss_bell202.png",
+  "needs": "BT_Raw",
+  "warning": "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
+}
