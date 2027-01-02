@@ -1,6 +1,6 @@
 {
   "name": "DPMR",
-  "title": "dPMR Talk and Listen",
+  "title": "dPMR",
   "version": "3.0",
   "category": "Digital",
   "description": "Experimental. DPMR receive and talk from the built-in microphone. Not yet tried on a radio. Sends a header at the start of a call. Free at github.com/MegaTheLEGEND.",

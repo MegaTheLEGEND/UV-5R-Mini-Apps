@@ -1,6 +1,6 @@
 {
   "name": "NXDN48",
-  "title": "NXDN48 Talk and Listen",
+  "title": "NXDN48",
   "version": "3.0",
   "category": "Digital",
   "description": "Experimental. NXDN48 receive and talk from the built-in microphone. Not yet tried on a radio. NXDN48, with the 450-470 MHz sweep (key 1) and trunk following (key 6). NXDN96 is now a separate app. Free at github.com/MegaTheLEGEND.",

@@ -14,7 +14,7 @@
 // bits were wrong, CUT, the frames not read, GAP, how often the speaker ran out of sound (its end counts), L, samples come too late.
 //   m         the text messages                         o   the voice on the speaker on / off (on at the start)
 //   p         voice frames to the PC as they come (@a slot, 72 bits in hex), on / off; never those of an encrypted call
-#define APP_VERSION "2.3"
+#define APP_VERSION "2.4"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"

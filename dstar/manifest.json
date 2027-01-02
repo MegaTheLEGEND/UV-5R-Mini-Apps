@@ -1,6 +1,6 @@
 {
   "name": "D-STAR",
-  "title": "D-STAR Talk and Listen",
+  "title": "D-STAR",
   "version": "3.0",
   "category": "Digital",
   "description": "Experimental. D-STAR receive and talk from the built-in microphone. Not yet tried on a radio. Repeater settings: RPT1 and RPT2. Free at github.com/MegaTheLEGEND.",

@@ -1,6 +1,6 @@
 {
   "name": "YSF",
-  "title": "YSF Talk and Listen",
+  "title": "YSF",
   "version": "3.0",
   "category": "Digital",
   "description": "Experimental. YSF receive and talk from the built-in microphone. Not yet tried on a radio. Wide and narrow voice, with clean-up. Needs a system with apps up to 60 KB. Free at github.com/MegaTheLEGEND.",
