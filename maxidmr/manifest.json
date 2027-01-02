@@ -3,7 +3,7 @@
   "title": "Maxi DMR",
   "version": "0.2",
   "author": "@JigenDaisuke",
-  "category": "Listen",
+  "category": "Digital",
   "description": "Who talks on DMR, in very large letters: the name sent with the call or the ID, talkgroup, slot, color code, how long, and who was heard last. Scans the zone's channels; night mode. Receive only. The receiver and the voice are those of the DMR app. By IU8UUT. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-dmr/blob/main/screens.png)",
   "system": "1.0.26",
   "sources": [

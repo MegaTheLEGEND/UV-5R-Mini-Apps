@@ -3,7 +3,7 @@
   "title": "Text messages",
   "version": "2.0",
   "author": "@MegaTheLEGEND",
-  "category": "Digital",
+  "category": "Data",
   "description": "Text messages to other radios with this app, to UV-5R Minis with jakegarrett13-afk's mod, or to a UV-K5 with the UV_K5_playground messenger. With MODULATION set to TEXT it receives while closed. 5RM messages tried between two NRFB radios; the UV-K5 messenger not yet.",
   "system": "1.0.24",
   "id": 28,

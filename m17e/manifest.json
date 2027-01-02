@@ -3,7 +3,7 @@
   "title": "M17 with keys",
   "version": "0.2",
   "author": "@MegaTheLEGEND",
-  "category": "Listen",
+  "category": "Digital",
   "description": "Experimental: M17 voice, and encrypted calls too when you have put their key in. For your own radios, or a system whose owner gave you the key: a call without its key stays silent, and no key is guessed. AES-128, AES-192, AES-256 and the scramblers of 8, 16 and 24 bits. Put keys in on the app's web page or with key 0; they lie in the radio's memory as they are, so who has the radio can read them. Receive only. Looks for the wire mod when it opens.",
   "sources": [
     "m17e.c",
