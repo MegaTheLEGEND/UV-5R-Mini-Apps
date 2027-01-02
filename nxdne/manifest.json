@@ -3,7 +3,7 @@
   "title": "NXDN with keys",
   "version": "0.2",
   "author": "@MegaTheLEGEND",
-  "category": "Listen",
+  "category": "Digital",
   "description": "Experimental: NXDN48 and NXDN96 calls, and encrypted ones too when you have put their key in. For your own radios, or a system whose owner gave you the key: a call without its key stays silent, and no key is guessed. The scrambler, DES and AES-256. Put keys in on the app's web page or with key 0; they lie in the radio's memory as they are, so who has the radio can read them. Receive only. Looks for the wire mod when it opens.",
   "sources": [
     "nxdne.c",

@@ -3,7 +3,7 @@
   "title": "Sub-GHz",
   "version": "1.2",
   "author": "@MegaTheLEGEND",
-  "category": "Digital",
+  "category": "Data",
   "description": "Listens for 315 and 433 MHz remotes and reads their codes. Receive only.",
   "system": "1.0.18",
   "id": 7,

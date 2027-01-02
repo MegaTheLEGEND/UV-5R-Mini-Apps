@@ -3,7 +3,7 @@
   "title": "ACARS",
   "version": "1.0",
   "author": "@hj3kos",
-  "category": "Listen",
+  "category": "Data",
   "description": "Decodes ACARS (ARINC 618) on VHF airband AM: 2400 bps MSK on 131.725, 131.525, 131.825, 131.850 (EU) and 131.550, 130.025, 129.125, 131.475, 131.450, 130.450, 131.125 (US). The message view shows registration, label, flight id, message sequence number and aircraft/ground direction; H1 data gets short hints for its #M1B/#DFB prefix and IMI (RESPWI, REQPWI, POS, etc.), keeping the last 8 messages. UP/DOWN picks the frequency; MENU opens the message; * and # browse. Receive only. Needs the RX AUDIO input: internal on newer firmware (1.0.29+) or the PC6 wire mod; on v1.0.26 without the wire it shows NO RX AUDIO.",
   "sources": [
     "acars.c",

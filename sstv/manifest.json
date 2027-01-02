@@ -3,7 +3,7 @@
   "title": "SSTV",
   "version": "1.6",
   "author": "@ok1cdj",
-  "category": "Digital",
+  "category": "Data",
   "system": "1.0.22",
   "description": "NO HARDWARE MODIFICATION NEEDED: nothing to solder, the radio stays closed. Receives SSTV pictures (Robot 36, PD120), as sent by the ISS, and shows them on the display. A [web page](https://uv5r-sstv.ok1cdj.com/) takes them over Bluetooth and keeps them. The receive-audio wire can be used too. Keys: V/M ISS 437.550, ISS 145.800, VFO or typed frequency, UP/DOWN tune by 2.5 kHz for the Doppler shift, six digits a frequency in kHz.",
   "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_dac.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h"],

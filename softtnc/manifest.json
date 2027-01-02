@@ -3,7 +3,7 @@
   "title": "SOFT TNC",
   "version": "0.94",
   "author": "@ok1cdj",
-  "category": "Digital",
+  "category": "Data",
   "description": "NO HARDWARE MODIFICATION NEEDED. A KISS TNC for APRS and packet radio, 1200 Bd, over Bluetooth or the cable. It decodes the received sound in software, not with the radio chip's FSK modem: 52 to 61 of 64 test packets. For a [web page with a packet terminal](https://uv5r-tnc.ok1cdj.com/), Packet Commander and other KISS programs. Keys: UP/DOWN APRS, VFO or typed frequency, six digits a frequency in kHz, V/M Bluetooth, 0 lets the phone transmit, MENU filters.",
   "system": "1.0.22",
   "sources": ["softtnc.c", "softtnc_ble.c", "softtnc_ble.h"],

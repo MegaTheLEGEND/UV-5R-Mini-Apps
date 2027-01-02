@@ -3,7 +3,7 @@
   "title": "DMR",
   "version": "2.4",
   "author": "@MegaTheLEGEND",
-  "category": "Listen",
+  "category": "Digital",
   "description": "DMR on both time slots. Shows color code, talkgroup, caller, name and text messages. Scans memory channels and follows Tier III, Capacity Plus and Connect Plus systems (trunking tested on a PC). Encrypted calls and data stay unread. Tested with the wire mod on real radios (NRF and NRFB V0.05). Weak calls can be hard to understand. The screen reports voice quality. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
     "dmr.c",

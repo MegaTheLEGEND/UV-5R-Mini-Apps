@@ -2,7 +2,7 @@
   "name": "P25",
   "title": "P25",
   "version": "3.0",
-  "category": "Listen",
+  "category": "Digital",
   "description": "P25 Phase 1 voice radio: talk from the built-in microphone, talkgroups, private calls, your channels and zones. Hearing voice on the speaker needs the wire mod. Free at github.com/MegaTheLEGEND.",
   "sources": [
     "p25.c",

@@ -15,8 +15,8 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 
 | App | What | Category |
 | --- | --- | --- |
-| [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
-| [ACARS](acars) | aircraft ACARS messages on the VHF airband; receive only; needs 1.0.29 or the wire mod | Listen |
+| [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Data |
+| [ACARS](acars) | aircraft ACARS messages on the VHF airband; receive only; needs 1.0.29 or the wire mod | Data |
 | [ANALOG HOME](analoghome) | an analog S-meter with five looks and a quick menu; a home screen | Tools |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
 | [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
@@ -25,9 +25,9 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [CALC](calc) | a calculator | Tools |
 | [CALC RPN](calcrpn) | a scientific calculator in reverse Polish notation | Tools |
 | [CALC HEX](calchex) | a programmer's calculator: hex, decimal, octal and binary at once, 8 to 32 bits | Tools |
-| [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Digital |
+| [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Data |
 | [D-STAR](dstar) | D-STAR talk and listen, with names and messages. Talking transmits; not yet tried with another maker's radio | Listen |
-| [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Digital |
 | [DODGE](dodge) | a game | Games |
 | [DPMR](dpmr) | dPMR talk and listen. Talking transmits; not yet tried with another maker's radio | Listen |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
@@ -37,8 +37,8 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [M17](m17) | M17 talk and listen (Codec 2). Talking transmits; not yet tried with another maker's radio | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MAXI HOME](maxihome) | the normal screen in very large letters, with its quick keys; a home screen | Tools |
-| [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
-| [MAXI DMR](maxidmr) | **Tested on a real radio without the wire mod.** Who talks on DMR, in very large letters, with the receiver of [DMR](dmr); the voice to the PC with Listen; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Data |
+| [MAXI DMR](maxidmr) | **Tested on a real radio without the wire mod.** Who talks on DMR, in very large letters, with the receiver of [DMR](dmr); the voice to the PC with Listen; receive only; **no voice on the speaker without the wire mod** | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
@@ -49,14 +49,14 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
-| [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too. Its [web page](pager-decoder/web) lists the messages with their times | Listen |
+| [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too. Its [web page](pager-decoder/web) lists the messages with their times | Data |
 | [REFLEX](reflex) | how fast are you | Games |
 | [RAILROAD](railroad) | the analog railroad channels of the AAR (US and Canada), scanned with the radio's squelch; receive only | Listen |
-| [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
+| [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Data |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
-| [SOFT TNC](softtnc) | a KISS TNC for APRS and packet radio (1200 Bd), over Bluetooth or the cable, that decodes the received sound in software; a [web page](https://uv5r-tnc.ok1cdj.com/) with a packet terminal; **no hardware modification needed** | Digital |
-| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Digital |
+| [SOFT TNC](softtnc) | a KISS TNC for APRS and packet radio (1200 Bd), over Bluetooth or the cable, that decodes the received sound in software; a [web page](https://uv5r-tnc.ok1cdj.com/) with a packet terminal; **no hardware modification needed** | Data |
+| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Data |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [TORCH MORSE](torch_morse) | text you type, sent in Morse with the flashlight | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
@@ -72,17 +72,17 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
 | [MINI SIEGE](minisiege) | a small medieval strategy game | Games |
-| [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
+| [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Data |
 | [NXDN48](nxdn) | NXDN48 talk and listen, with sweep and trunk following. Talking transmits; not yet tried with another maker's radio | Listen |
 | [NXDN96](nxdn96) | NXDN96 talk and listen, with sweep and trunk following; needs system 1.0.30. Talking transmits; not yet tried with another maker's radio | Listen |
-| [P25](p25) | P25 Phase 1 talk and listen, with sweep and trunk following. Talking transmits; not yet tried with another maker's radio | Listen |
-| [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [DMR-E](dmre) | experimental: DMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [DPMR-E](dpmre) | experimental: dPMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [M17-E](m17e) | experimental: M17 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [NXDN-E](nxdne) | experimental: NXDN calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [P25-E](p25e) | experimental: P25 Phase 1 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [P25-P2-E](p25p2e) | experimental: P25 Phase 2 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
+| [P25](p25) | P25 Phase 1 talk and listen, with sweep and trunk following. Talking transmits; not yet tried with another maker's radio | Digital |
+| [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [DMR-E](dmre) | experimental: DMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [DPMR-E](dpmre) | experimental: dPMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [M17-E](m17e) | experimental: M17 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [NXDN-E](nxdne) | experimental: NXDN calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [P25-E](p25e) | experimental: P25 Phase 1 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
+| [P25-P2-E](p25p2e) | experimental: P25 Phase 2 calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Digital |
 | [RADIO ID](radioid) | the radio's factory record, read only | Tools |
 | [RICKROLL](rickroll) | a chorus as tones on the selected channel; it transmits | Tools |
 | [SEA BATTLE](seabattle) | naval battle against the radio | Games |
@@ -90,7 +90,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [ENHANCED SPECTRUM](spectrum2) | the UV-K5 spectrum | Tools |
 | [THEME](theme) | the colors and fonts of the radio's screens | Tools |
 | [TNC BLE](tnc_ble) | a KISS TNC over Bluetooth for phone APRS apps, or over the cable | Bluetooth |
-| [APRS](aprs) | positions, stations heard and messages; 16-entry inbox for individual messages, received alerts/emergencies, general bulletins/announcements and configured `LISTEN GROUP 1/2` standard group bulletins with notifications; reply-ACK, retries, BLE GPS position updates (paired phone, `$GPS` or NMEA, SAVE POS), ISO 3166-1 country frequency templates; background `MODULATION = APRS` receive and test notes in [aprs/README.md](aprs/README.md) | Digital |
+| [APRS](aprs) | positions, stations heard and messages; 16-entry inbox for individual messages, received alerts/emergencies, general bulletins/announcements and configured `LISTEN GROUP 1/2` standard group bulletins with notifications; reply-ACK, retries, BLE GPS position updates (paired phone, `$GPS` or NMEA, SAVE POS), ISO 3166-1 country frequency templates; background `MODULATION = APRS` receive and test notes in [aprs/README.md](aprs/README.md) | Data |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
 | [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
@@ -126,7 +126,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `title` | the name on the card |
 | `version` | raise it with every change: the page offers an update when it is higher than the radio's |
 | `author` | who made the app: one GitHub username with an `@`, as in a CODEOWNERS file, `"@octocat"`. The card links it to that profile (optional) |
-| `category` | Tools, Listen, Digital, Games, Bluetooth or Other |
+| `category` | Tools, Listen, Digital (voice), Data, Games, Bluetooth or Other |
 | `description` | the text on the card; supports `[label](https://example.com/)` links on updated installers |
 | `source`, `picture` | the files. The folder, the source and the picture have the same name |
 | `sources` | instead of `source` for several files: a list, the one with `USER_APP` first (`"sources": ["big.cpp", "part.cpp", "part.hpp"]`) |
