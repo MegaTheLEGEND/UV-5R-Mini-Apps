@@ -1,0 +1,12 @@
+{
+  "name": "AIRPORT",
+  "title": "Airport",
+  "version": "1.0",
+  "author": "@TrimbleSoftware",
+  "category": "Listen",
+  "description": "ATIS, CTAF, tower, ground, approach, departure and more at 1,074 large airports in 215 countries. Pick a country, then an airport by IATA code and city, and it scans that airport's AM frequencies with the radio's own squelch. Skips the ones you mark. Receive only. Frequencies come from OurAirports and can be out of date. [Read the manual](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/blob/main/airport/README.md)",
+  "sources": ["airport.c", "airports.h"],
+  "picture": "airport.png",
+  "needs": "SYS_Feature",
+  "system": "1.0.22"
+}
