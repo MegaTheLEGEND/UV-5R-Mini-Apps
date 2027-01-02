@@ -1,0 +1,10 @@
+{
+  "name": "SCAN BANKS",
+  "title": "Scan Banks",
+  "version": "1.2",
+  "author": "@mcage",
+  "category": "Tools",
+  "description": "Toggles channel scan inclusion for @ bank groups created in CHIRP.",
+  "source": "scanbanks.c",
+  "picture": "scanbanks.png"
+}
