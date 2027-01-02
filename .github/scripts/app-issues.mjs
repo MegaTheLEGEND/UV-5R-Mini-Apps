@@ -57,11 +57,24 @@ export function count(issues) {
 // The site counts an app put on a radio, and the thumbs tapped on its card, by the downloads of app-<name>.txt,
 // vote-up-<name>.txt and vote-down-<name>.txt in the release "installs" (the firmware's web/lib/installs.js, the same
 // name rule). -> the files not there yet
+// ver-<name>-<major>.txt: installs and updates by big version number. -> those of the versions the apps have now
+export function versions(dir = '.') {
+  const out = BUILT_IN.map(n => [n, 1]);
+  for (const d of readdirSync(dir)) {
+    const f = `${dir}/${d}/manifest.json`;
+    if (!existsSync(f)) continue;
+    const m = JSON.parse(readFileSync(f, 'utf8')), major = parseInt(m.version, 10);
+    if (major > 0) out.push([m.name, major]);
+  }
+  return out;
+}
+
 export const slug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-export function missing(names, assets) {
+export function missing(names, assets, vers = []) {
   const have = new Set(assets.map(a => a.name));
   return [...['web', 'android', 'windows', 'mac', 'linux'].map(w => `use-${w}.txt`), ...SOURCES.map(w => `from-${w}.txt`),
-    ...[...new Set([...names.values()])].flatMap(n => ['app-', 'vote-up-', 'vote-down-'].map(p => `${p}${slug(n)}.txt`))].filter(f => !have.has(f));
+    ...[...new Set([...names.values()])].flatMap(n => ['app-', 'vote-up-', 'vote-down-'].map(p => `${p}${slug(n)}.txt`)),
+    ...new Set(vers.map(([n, v]) => `ver-${slug(n)}-${v}.txt`))].filter(f => !have.has(f));
 }
 
 // the sources of visitors: SOURCES of the firmware's web/lib/installs.js
@@ -102,7 +115,7 @@ async function main() {
   }
   // how many radios: the downloads of the release "installs" (the firmware's web/lib/installs.js)
   const release = await api('releases/tags/installs'), assets = release?.assets || [];
-  for (const name of release ? missing(names, assets) : []) {
+  for (const name of release ? missing(names, assets, versions()) : []) {
     const r = await fetch(`https://uploads.github.com/repos/${repo}/releases/${release.id}/assets?name=${name}`, { method: 'POST', body: '1\n',
       headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, 'Content-Type': 'text/plain', 'User-Agent': 'app-issues' } });
     if (!r.ok) throw new Error(`upload ${name}: ${r.status} ${await r.text()}`);
