@@ -37,6 +37,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [M17](m17) | M17 talk and listen (Codec 2). Talking transmits; not yet tried with another maker's radio | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MAXI HOME](maxihome) | the normal screen in very large letters, with its quick keys; a home screen | Tools |
+| [MAXI LINK](maxilink) | the PC talks and hears through the radio over the programming cable, in FM, with a [web page](maxilink/web): microphone, tone, file, Listen; a gateway with [FRN Lite](https://github.com/JigenDaisuke/uv5r-maxi-home/blob/main/maxilink/README.md). **It transmits: low power, 55 seconds at most**; needs RX AUDIO on INTERNAL to listen | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Data |
 | [MAXI DMR](maxidmr) | **Tested on a real radio without the wire mod.** Who talks on DMR, in very large letters, with the receiver of [DMR](dmr); the voice to the PC with Listen; receive only; **no voice on the speaker without the wire mod** | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
@@ -166,4 +167,4 @@ not sell them. This summary is not the licence; the text in [LICENSE.md](LICENSE
 Third-party code keeps its own licence, for example mbelib (ISC, the `MBELIB-COPYRIGHT` file beside it),
 the letters in `maxihome/maxihome.c` (from Oxanium, SIL OFL 1.1, the `OXANIUM-LICENSE` file beside it),
 `m17/codec2.c` (from Codec 2 by David Rowe, changed; LGPL 2.1, the `CODEC2-LICENSE` file beside it) and `flashmap/flashmap.c` (Armel F4HWN, Apache-2.0, as its header says).
-The letters in `maxidmr/maxidmr.c` are from Oxanium (SIL OFL 1.1, the `OXANIUM-LICENSE` file beside it).
+The letters in `maxidmr/maxidmr.c` and `maxilink/maxilink.c` are from Oxanium (SIL OFL 1.1, the `OXANIUM-LICENSE` file beside each).
