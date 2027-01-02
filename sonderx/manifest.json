@@ -1,0 +1,21 @@
+{
+  "name": "SONDE RX",
+  "title": "Sonde RX",
+  "version": "1.0",
+  "author": "@TrimbleSoftware",
+  "category": "Listen",
+  "description": "Weather balloons: receives the radiosondes at 400 to 406 MHz and shows what they send. Position, height, climb or fall, speed and direction, temperature, battery and GPS time, and humidity from an RS41. Reads Vaisala RS41 and GRAW DFM-06, DFM-09 and DFM-17, and tells them apart by itself. Key * looks through the band and stops on a sonde, UP and DOWN tune, 0 to 9 type a frequency, MENU shows more, V/M changes between meters and feet. Two quick taps on the lamp key open the About page, a QR code that opens the guide on a phone. Keeps the last position heard for the next time it is opened. Receive only. [Read the manual](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/blob/main/sonderx/README.md)",
+  "sources": [
+    "sonderx.c",
+    "qr.h",
+    "sonde.h",
+    "sonde_math.c",
+    "sonde_rx.c",
+    "sonde_rs41.c",
+    "sonde_dfm.c"
+  ],
+  "picture": "sonderx.png",
+  "needs": "SYS_Feature",
+  "system": "1.0.22",
+  "warning": "On systems before 1.0.29 it needs the wire mod."
+}
