@@ -517,7 +517,7 @@
  },
  "2027-01-02": {
   "flashed": 1330,
-  "updated": 1635,
+  "updated": 1638,
   "apps": 9243,
   "files": {
    "again": 983,
@@ -639,7 +639,7 @@
    "new-nrf-v0.27": 378,
    "new-nrfb-v0.04": 118,
    "new-nrfb-v0.05": 752,
-   "update-nrf": 573,
+   "update-nrf": 576,
    "update-nrfb": 1062,
    "use-android": 564,
    "use-linux": 68,
