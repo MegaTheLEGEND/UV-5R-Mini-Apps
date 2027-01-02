@@ -1,10 +1,11 @@
 {
   "name": "SCAN BANKS",
   "title": "Scan Banks",
-  "version": "1.2",
+  "version": "1.3",
   "author": "@mcage",
   "category": "Tools",
   "description": "Toggles channel scan inclusion for @ bank groups created in CHIRP.",
+  "warning": "Keep banks small. Do not switch the radio off while it saves. Back up your channels first.",
   "source": "scanbanks.c",
   "picture": "scanbanks.png"
 }
