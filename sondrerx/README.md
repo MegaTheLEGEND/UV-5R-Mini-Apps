@@ -4,7 +4,7 @@ Weather balloon (radiosonde) receiver for the Baofeng UV-5R Mini running
 [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). It tunes 400 to 406 MHz, decodes the telemetry a sonde
 sends down and shows it on the screen. Receive only: PTT does nothing while the app is open.
 
-> **Was tested on a real radio and works: UV5RMINI NRF V0.26 Hardware:V1.0.** On January 1, 2027 it decoded a live balloon,
+> **Was tested on a real radio and works: UV5RMINI NRF V0.26 Hardware:V1.0.** On January 1, 2027 it decoded two live balloons,
 > and the data matched [SondeHub Tracker](https://sondehub.org). See [Testing](#testing).
 
 ## Supported sondes
@@ -75,14 +75,15 @@ direction it moves **to** in degrees, temperature, humidity, UTC time and the so
 | Test | Result |
 | --- | --- |
 | A live balloon, received on a radio (UV5RMINI NRF V0.26 Hardware:V1.0) | decoded; matches SondeHub Tracker |
+| A live RS41-SGP, serial X4612493, received on the same radio | decoded; matches SondeHub Tracker |
 | Two recorded RS41 flights, 180 frames, against `rs41mod` | all read; the same values |
 | A recorded DFM-06 flight | all 88 complete frames read |
 | Two real frames of the newer RS41 GPS board, 20 bytes spoiled | repaired and read |
-| RS41-SGP, long RS41 frames, DFM-09, DFM-17 | made-up signals only; read |
+| Long RS41 frames, DFM-09, DFM-17 | made-up signals only; read |
 | 20 minutes of noise | no false readings |
 | Recorded RS41 and DFM-06 in the emulator, on the radio's own build | the same values as on the PC |
 
-So far that is one live flight. DFM-09 and DFM-17 have not been checked against a recording.
+So far that is two live flights. DFM-09 and DFM-17 have not been checked against a recording.
 
 ## Files
 
