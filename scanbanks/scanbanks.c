@@ -5,11 +5,12 @@
 #include <stddef.h>
 #include "app/userapp.h"
 
-#define APP_VERSION  "1.2"
+#define APP_VERSION  "1.3"
 #define APP_AUTHOR   "@mcage"
 #define MAX_BANKS    48u
 #define VISIBLE_ROWS 6u
 #define WRITE_GAP_MS 15u
+#define APP_WARN     "Keep banks small. Do not switch the radio off while it saves. Back up your channels first."
 
 typedef struct {
 	uint16_t header_slot;   // 0-based memory slot of the '@' header
@@ -319,4 +320,7 @@ USER_APP("SCAN BANKS", enter, key, tick, leave,
          "UP/DN  PICK BANK\n"
          "MENU   TOGGLE ON/OFF\n"
          "0      ALL BANKS OFF\n"
-         "EXIT   LEAVE");
+         "EXIT   LEAVE\n"
+         "KEEP BANKS SMALL.\n"
+         "BACKUP FIRST. DO NOT\n"
+         "POWER OFF SAVING.");
