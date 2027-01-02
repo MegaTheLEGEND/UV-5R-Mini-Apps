@@ -1,0 +1,19 @@
+<main>
+  <header>
+    <svg viewBox="0 0 120 44" width="120" height="44" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="22" cy="14" r="5"/><path d="M12 24a14 14 0 1 1 20 0M22 19v22M22 26l-8 15M22 26l8 15"/><rect x="82" y="6" width="32" height="22" rx="3"/><path d="M98 28v8M89 37h18"/></g><g id="arrows" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path id="rxa" d="M46 15h24m-5-5 5 5-5 5"/><path id="txa" d="M70 29H46m5-5-5 5 5 5"/></g></svg>
+    <h1>MAXI LINK</h1>
+  </header>
+  <p id="state" role="status"></p>
+  <fieldset><legend id="l-src"></legend>
+    <label><input type="radio" name="src" value="phrase" checked> <span id="s-phrase"></span></label>
+    <label><input type="radio" name="src" value="mic"> <span id="s-mic"></span></label>
+    <label><input type="radio" name="src" value="tone"> <span id="s-tone"></span></label>
+    <label><input type="radio" name="src" value="file"> <span id="s-file"></span></label>
+    <input type="file" id="file" accept="audio/*" hidden>
+  </fieldset>
+  <button id="tx" type="button"></button>
+  <meter id="vu" min="0" max="1" value="0"></meter>
+  <button id="listen" type="button"></button>
+  <pre id="stats"></pre>
+  <p id="warn"></p>
+</main>

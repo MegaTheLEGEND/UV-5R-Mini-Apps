@@ -1,0 +1,14 @@
+{
+  "name": "MAXI LINK",
+  "title": "Maxi link",
+  "version": "1.0",
+  "author": "@JigenDaisuke",
+  "category": "Tools",
+  "description": "The PC talks and hears through the radio over the programming cable, in normal FM: no sound card, no PTT box. Its web page sends the microphone, a tone or a file, and plays what the radio receives. With FRN Lite for Windows it makes an FRN gateway. By IU8UUT. The way to transmit was found by @MegaTheLEGEND, free at github.com/MegaTheLEGEND. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-home/blob/main/maxilink-screens.png)",
+  "system": "1.0.30",
+  "source": "maxilink.c",
+  "picture": "maxilink.png",
+  "needs": "AUDIO_On",
+  "news": "First release: voice both ways over the cable, tried on a real radio.",
+  "warning": "It transmits, at low power, 55 seconds at most, with the chip's transmit filters off; the signal was not measured on a spectrum analyser. Only where you may transmit. Set RX AUDIO to INTERNAL to hear the radio on the PC. Cable only, not Bluetooth."
+}
